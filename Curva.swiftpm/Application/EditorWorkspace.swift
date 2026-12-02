@@ -44,7 +44,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     @State private var collapsedGroups: Set<UUID> = []
     @State private var selectingMultiple = false
     @State private var samplingColor = false
-    @State private var editingGradient = false
     @State private var selectedNodeIndex: Int?
     @State private var showingBrushProfiles = false
     @State private var adjustingStrokeWidth = false
@@ -63,11 +62,17 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         return selection.flatMap { hierarchy.byID[$0] }
     }
 
+    private var editingGradient: Bool {
+        guard pathMode == .select, !samplingColor, !selectingMultiple else { return false }
+        let fill = selected?.style?.fill
+        return fill == .linear || fill == .radial
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geometry in
-                let panelStartsAtTop = geometry.size.width >= 960
-                let panelWidth = min(264, geometry.size.width * 0.72)
+        GeometryReader { geometry in
+            let panelStartsAtTop = geometry.size.width >= 960
+            let panelWidth = min(264, geometry.size.width * 0.72)
+            VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     toolRail
                     VStack(spacing: 0) {
@@ -86,9 +91,9 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                         }
                     }
                 }
+                Divider()
+                footer(panelWidth: panelWidth)
             }
-            Divider()
-            footer
         }
         .onChange(of: artboard.id) { _, _ in
             setPathMode(.select)
@@ -100,7 +105,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         .onChange(of: selection) { _, id in
             selectedNodeIndex = nil
             samplingColor = false
-            if selected?.style?.fill.gradientFill != true { editingGradient = false }
             if !selectingMultiple, let id, id != groupScope, let layer = hierarchy.byID[id] {
                 groupScope = layer.parentID
             }
@@ -172,14 +176,12 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private var tools: some View {
         ScrollView {
             VStack(spacing: 6) {
-                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple && !samplingColor && !editingGradient) {
-                    editingGradient = false
+                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple && !samplingColor) {
                     samplingColor = false
                     if selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
                 }
                 toolButton("Select Multiple", caption: "Multi", symbol: "checkmark.circle", active: selectingMultiple) {
-                    editingGradient = false
                     samplingColor = false
                     if !selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
@@ -226,29 +228,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                     .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
                 Divider().padding(.horizontal, 9).padding(.vertical, 2)
                 toolButton("Eyedropper", caption: "Sample", symbol: "eyedropper", active: samplingColor) {
-                    editingGradient = false
                     setPathMode(.select)
                     samplingColor.toggle()
                 }
                 .disabled(selectingMultiple || selected == nil || selected?.kind == .image || selected?.kind == .group
                           || hierarchy.isLocked(selection))
-                toolButton("Gradient", caption: "Gradient", symbol: "circle.lefthalf.filled", active: editingGradient) {
-                    guard var object = selected else { return }
-                    samplingColor = false
-                    setPathMode(.select)
-                    editingGradient.toggle()
-                    if editingGradient, object.style?.fill.gradientFill != true {
-                        var style = object.style ?? .fallback(for: object)
-                        style.fill = .linear
-                        if style.gradient.stops == nil {
-                            style.gradient.customFirst = style.customFill ?? object.color.rgba
-                        }
-                        object.style = style
-                        preview(object)
-                    }
-                }
-                .disabled(selectingMultiple || selected == nil || selected?.raster != nil || selected?.text != nil
-                          || selected?.kind == .group || selected?.isOpenPath == true || hierarchy.isLocked(selection))
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
@@ -309,7 +293,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     private func insert(_ kind: ShapeKind) {
         setPathMode(.select)
-        editingGradient = false
         samplingColor = false
         if selectingMultiple { toggleMultipleSelection() }
         edit(.add(kind))
@@ -326,7 +309,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         guard mode != .select else { return }
         if selectingMultiple { toggleMultipleSelection() }
         samplingColor = false
-        editingGradient = false
     }
 
     private var penCommands: some View {
@@ -419,21 +401,28 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         edit(.replace(object))
     }
 
-    private var footer: some View {
-        HStack(spacing: 12) {
-            if groupScope != nil {
-                commandButton("Exit Group", symbol: "arrow.up.left", action: leaveGroup)
+    private func footer(panelWidth: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                if groupScope != nil {
+                    commandButton("Exit Group", symbol: "arrow.up.left", action: leaveGroup)
+                }
+                Text("\(artboard.displayName) · \(artboard.width) × \(artboard.height) px")
+                    .lineLimit(1)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .layoutPriority(-1)
             }
-            Text("\(artboard.displayName) · \(artboard.width) × \(artboard.height) px")
-                .lineLimit(1)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .layoutPriority(-1)
-            Spacer(minLength: 0)
-            panelButton(.layers, symbol: "square.3.layers.3d")
-            panelButton(.inspector, symbol: "slider.horizontal.3")
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 8) {
+                panelButton(.layers, symbol: "square.3.layers.3d")
+                panelButton(.inspector, symbol: "slider.horizontal.3")
+            }
+            .padding(.horizontal, 8)
+            .frame(width: panelWidth)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
         .frame(minHeight: 49)
         .tint(.white)
         .background(.bar)
@@ -443,9 +432,21 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         Button {
             panel = panel == tab ? nil : tab
         } label: {
-            commandIcon(symbol)
-                .background(panel == tab ? Color.white.opacity(0.15) : .clear,
-                            in: RoundedRectangle(cornerRadius: 8))
+            Label {
+                Text(tab.rawValue)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            } icon: {
+                Image(systemName: symbol)
+                    .font(.system(size: 22, weight: .medium))
+            }
+            .labelStyle(.titleAndIcon)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 44)
+            .background(panel == tab ? Color.white.opacity(0.15) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tab.rawValue)
@@ -566,8 +567,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 Label("Tap a color on the canvas", systemImage: "eyedropper")
                     .font(.subheadline)
                 commandButton("Cancel", symbol: EditorSymbols.cancel) { samplingColor = false }
-            } else if editingGradient {
-                commandButton("Done", symbol: EditorSymbols.finishPath) { editingGradient = false }
             } else if selectingMultiple {
                 multiSelectionCommands
             } else if let selected {
@@ -697,7 +696,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private func appearanceInspector(_ selected: CanvasObject, locked: Bool) -> some View {
         StyleInspector(
             object: selected,
-            interaction: interaction, preview: preview
+            interaction: interaction, preview: preview,
+            showGradientVector: {
+                samplingColor = false
+                setPathMode(.select)
+            }
         )
         .id(selected.id)
         .disabled(busy || locked)

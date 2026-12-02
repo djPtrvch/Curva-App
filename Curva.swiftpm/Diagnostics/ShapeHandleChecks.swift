@@ -30,8 +30,20 @@ enum ShapeHandleChecks {
         let hitTargets = checksHitTargets(plain)
         let cornerGeometry = checksCornerGeometry()
         let polygonHandles = checksPolygonHandles()
-        let passed = anchored && follows && separateCorners && rotate && reloaded && hitTargets && cornerGeometry && polygonHandles
-        let detail = "Anchored resize: \(anchored && follows). Corners: \(separateCorners). Rotation: \(rotate). Reload: \(reloaded). Hit targets: \(hitTargets). Linked corners and polygon: \(cornerGeometry). Polygon handles: \(polygonHandles)."
+        let square = handles.editing(active, by: delta, equalSides: true)
+        let squareHandles = ShapeHandles(object: square, viewport: viewport)
+        let ellipse = CanvasObject(kind: .ellipse, x: 10, y: 20, width: 90, height: 50)
+        let ovalHandles = ShapeHandles(object: ellipse, viewport: CanvasViewport())
+        let circle = ovalHandles.editing(.resize(.end, .middle), by: CGPoint(x: -10, y: 0), equalSides: true)
+        let circleHandles = ShapeHandles(object: circle, viewport: CanvasViewport())
+        let leftEdge = ShapeHandle.resize(.start, .middle)
+        let anchoredSquare = square.width == square.height
+            && near(handles.position(of: opposite), squareHandles.position(of: opposite))
+        let anchoredCircle = circle.width == 80 && circle.height == 80
+            && near(ovalHandles.position(of: leftEdge), circleHandles.position(of: leftEdge))
+        let equalSides = anchoredSquare && anchoredCircle
+        let passed = anchored && follows && separateCorners && rotate && reloaded && hitTargets && cornerGeometry && polygonHandles && equalSides
+        let detail = "Anchored resize: \(anchored && follows). Corners: \(separateCorners). Rotation: \(rotate). Reload: \(reloaded). Hit targets: \(hitTargets). Linked corners and polygon: \(cornerGeometry). Polygon handles: \(polygonHandles). Equal sides: \(equalSides)."
         return ProbeResult("Selection handles", passed, detail)
     }
 

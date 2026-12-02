@@ -148,8 +148,8 @@ struct ShapeHandles {
         return closest
     }
 
-    func editing(_ handle: ShapeHandle, by screenDelta: CGPoint) -> CanvasObject {
-        guard screenDelta != .zero else { return object }
+    func editing(_ handle: ShapeHandle, by screenDelta: CGPoint, equalSides: Bool = false) -> CanvasObject {
+        guard screenDelta != .zero || equalSides else { return object }
         let worldDelta = CGPoint(x: screenDelta.x / viewport.scale, y: screenDelta.y / viewport.scale)
         let inverse = object.documentTransform.inverted()
         let moved = worldDelta.applying(inverse)
@@ -159,13 +159,26 @@ struct ShapeHandles {
         switch handle {
         case .resize(let x, let y):
             let frame = object.localFrame
-            let horizontal = resizedAxis(x, low: frame.minX, high: frame.maxX, delta: localDelta.x)
-            let vertical = resizedAxis(y, low: frame.minY, high: frame.maxY, delta: localDelta.y)
+            var horizontal = resizedAxis(x, low: frame.minX, high: frame.maxX, delta: localDelta.x)
+            var vertical = resizedAxis(y, low: frame.minY, high: frame.maxY, delta: localDelta.y)
+            let width = horizontal.upperBound - horizontal.lowerBound
+            let height = vertical.upperBound - vertical.lowerBound
+            if equalSides {
+                let side: CGFloat
+                if x == .middle { side = height }
+                else if y == .middle { side = width }
+                else { side = (width + height) / 2 }
+                horizontal = equalAxis(x, within: horizontal, length: side)
+                vertical = equalAxis(y, within: vertical, length: side)
+                edited.width = Double(side)
+                edited.height = Double(side)
+            } else {
+                edited.width = Double(width)
+                edited.height = Double(height)
+            }
             let center = CGPoint(x: (horizontal.lowerBound + horizontal.upperBound) / 2,
                                  y: (vertical.lowerBound + vertical.upperBound) / 2)
                 .applying(object.documentTransform)
-            edited.width = Double(horizontal.upperBound - horizontal.lowerBound)
-            edited.height = Double(vertical.upperBound - vertical.lowerBound)
             edited.x = Double(center.x) - edited.width / 2
             edited.y = Double(center.y) - edited.height / 2
         case .rotate:
@@ -216,6 +229,18 @@ struct ShapeHandles {
 
     private func screenPoint(_ local: CGPoint) -> CGPoint {
         viewport.viewPoint(at: local.applying(object.documentTransform))
+    }
+
+    private func equalAxis(
+        _ side: ShapeSide, within range: ClosedRange<CGFloat>, length: CGFloat
+    ) -> ClosedRange<CGFloat> {
+        switch side {
+        case .start: return (range.upperBound - length)...range.upperBound
+        case .middle:
+            let center = (range.lowerBound + range.upperBound) / 2
+            return (center - length / 2)...(center + length / 2)
+        case .end: return range.lowerBound...(range.lowerBound + length)
+        }
     }
 
     private func resizedAxis(_ side: ShapeSide, low: CGFloat, high: CGFloat, delta: CGFloat) -> ClosedRange<CGFloat> {

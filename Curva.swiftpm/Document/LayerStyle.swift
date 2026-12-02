@@ -46,6 +46,8 @@ struct GradientStop: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct ShapeGradient: Codable, Equatable, Sendable {
+    static let scaleRange = 0.05...4.0
+
     var first: ObjectColor = .blue
     var middle: ObjectColor = .purple
     var last: ObjectColor = .orange
@@ -85,30 +87,58 @@ struct ShapeGradient: Codable, Equatable, Sendable {
         stops = values
     }
 
-    mutating func addStop() -> UUID? {
+    var renderedStops: [GradientStop] {
         var values = resolvedStops
-        let pairs = zip(values.indices.dropLast(), values.indices.dropFirst())
+        guard var first = values.first, var last = values.last else { return values }
+        if first.position > 0 {
+            first.position = 0
+            values.insert(first, at: 0)
+        }
+        if last.position < 1 {
+            last.position = 1
+            values.append(last)
+        }
+        return values
+    }
+
+    mutating func addStop() -> UUID? {
+        let values = renderedStops
+        let pairs = zip(values, values.dropFirst())
         guard let (left, right) = pairs.max(by: {
-            values[$0.1].position - values[$0.0].position < values[$1.1].position - values[$1.0].position
+            $0.1.position - $0.0.position < $1.1.position - $1.0.position
         }) else { return nil }
-        let start = values[left]
-        let end = values[right]
-        let position = (start.position + end.position) / 2
-        guard position > start.position, position < end.position else { return nil }
-        let a = start.color
-        let b = end.color
-        let color = RGBA(red: (a.red + b.red) / 2, green: (a.green + b.green) / 2,
-                         blue: (a.blue + b.blue) / 2, alpha: (a.alpha + b.alpha) / 2)
+        return addStop(at: (left.position + right.position) / 2)
+    }
+
+    mutating func addStop(at position: Double) -> UUID? {
+        var values = resolvedStops
+        guard (0...1).contains(position), !values.contains(where: { $0.position == position }),
+              let first = values.first, let last = values.last else { return nil }
+        let index = values.firstIndex { $0.position > position } ?? values.count
+        let color: RGBA
+        if index == 0 {
+            color = first.color
+        } else if index == values.count {
+            color = last.color
+        } else {
+            let left = values[index - 1]
+            let right = values[index]
+            let fraction = (position - left.position) / (right.position - left.position)
+            func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * fraction }
+            color = RGBA(red: mix(left.color.red, right.color.red),
+                         green: mix(left.color.green, right.color.green),
+                         blue: mix(left.color.blue, right.color.blue),
+                         alpha: mix(left.color.alpha, right.color.alpha))
+        }
         let stop = GradientStop(position: position, color: color)
-        values.insert(stop, at: right)
+        values.insert(stop, at: index)
         stops = values
         return stop.id
     }
 
     mutating func removeStop(_ id: UUID) {
         var values = resolvedStops
-        guard let index = values.firstIndex(where: { $0.id == id }),
-              index > 0, index < values.count - 1 else { return }
+        guard values.count > 2, let index = values.firstIndex(where: { $0.id == id }) else { return }
         values.remove(at: index)
         stops = values
     }
@@ -123,13 +153,12 @@ struct ShapeGradient: Codable, Equatable, Sendable {
 
     mutating func setPosition(_ position: Double, for id: UUID) {
         var values = resolvedStops
-        guard position.isFinite, let index = values.firstIndex(where: { $0.id == id }),
-              index > 0, index < values.count - 1 else { return }
-        let low = values[index - 1].position
-        let high = values[index + 1].position
+        guard position.isFinite, let index = values.firstIndex(where: { $0.id == id }) else { return }
+        let low = index > 0 ? values[index - 1].position : 0
+        let high = index + 1 < values.count ? values[index + 1].position : 1
         let gap = min(0.005, (high - low) / 4)
-        let lowerLimit = max(low.nextUp, low + gap)
-        let upperLimit = min(high.nextDown, high - gap)
+        let lowerLimit = index == 0 ? 0 : max(low.nextUp, low + gap)
+        let upperLimit = index == values.count - 1 ? 1 : min(high.nextDown, high - gap)
         guard lowerLimit <= upperLimit else { return }
         let clamped = min(upperLimit, max(lowerLimit, position))
         guard clamped != values[index].position else { return }
@@ -139,15 +168,15 @@ struct ShapeGradient: Codable, Equatable, Sendable {
 
     private var validStops: Bool {
         guard let stops else { return true }
-        return stops.count >= 2 && stops.first?.position == 0 && stops.last?.position == 1
+        return stops.count >= 2
             && Set(stops.map(\.id)).count == stops.count
-            && stops.allSatisfy { $0.position.isFinite && $0.color.isValid }
+            && stops.allSatisfy { (0...1).contains($0.position) && $0.color.isValid }
             && zip(stops, stops.dropFirst()).allSatisfy { $0.0.position < $0.1.position }
     }
 
     var isValid: Bool {
         validStops && angle.isFinite && abs(angle) <= 3600 && midpoint.isFinite && (0.01...0.99).contains(midpoint)
-            && (radiusScale.map { $0.isFinite && (0.05...4).contains($0) } ?? true)
+            && (radiusScale.map { $0.isFinite && Self.scaleRange.contains($0) } ?? true)
             && [customFirst, customMiddle, customLast].allSatisfy { $0?.isValid ?? true }
             && [centerX, centerY].allSatisfy { value in
                 value.map { $0.isFinite && (0...1).contains($0) } ?? true

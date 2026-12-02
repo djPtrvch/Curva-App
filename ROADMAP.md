@@ -1,6 +1,6 @@
 # Curva — порядок разработки
 
-Порядок и номера этапов взяты из § 37 исходного `SPECIFICATION.md`. Технические решения из `GRAPHIC_APP_PLAN.md` применяются с этой нумерацией. Этап 05 принят на Build 34. Следующий этап — 06 · Appearance. Состояние приёмки и ссылки на отчёты находятся в [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Порядок и номера этапов взяты из § 37 исходного `SPECIFICATION.md`. Технические решения из `GRAPHIC_APP_PLAN.md` применяются с этой нумерацией. Этап 06 · Appearance принят на Build 40. Следующий этап — 07 · Vector Geometry. Состояние приёмки и ссылки на отчёты находятся в [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 0. Technical Research — ограничения, API, зависимости, формат проекта, распространение.
 1. Application Foundation — архитектура, модель, базовый UI.

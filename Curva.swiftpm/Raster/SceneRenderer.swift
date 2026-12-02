@@ -187,7 +187,7 @@ enum SceneRenderer {
     private static func drawGradient(
         _ value: ShapeGradient, mode: FillMode, object: CanvasObject, path: CGPath, in context: CGContext
     ) {
-        let stops = value.resolvedStops
+        let stops = value.renderedStops
         context.saveGState()
         defer { context.restoreGState() }
         context.addPath(path)

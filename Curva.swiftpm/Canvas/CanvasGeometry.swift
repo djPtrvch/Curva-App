@@ -144,8 +144,20 @@ extension CanvasObject {
         let appearance = style ?? .fallback(for: self)
         if !isOpenPath && (kind == .image || kind == .text || appearance.fill != .none)
             && path.contains(point) { return true }
-        guard appearance.stroke.width > 0 else { return false }
-        let markers = strokeMarkers(for: appearance.stroke)
+        let stroke = appearance.stroke
+        guard stroke.width > 0 else { return false }
+        if !isOpenPath, let placement = stroke.placement, placement != .center {
+            let margin = max(CGFloat(stroke.width), lineTolerance) * ShapeStroke.miterLimit
+            guard path.boundingBoxOfPath.insetBy(dx: -margin, dy: -margin).contains(point) else { return false }
+            if let outline = stroke.placedOutline(for: path) {
+                if outline.contains(point) { return true }
+                guard lineTolerance > 0 else { return false }
+                let tolerance = path.copy(strokingWithWidth: lineTolerance * 2, lineCap: stroke.cgCap,
+                                          lineJoin: stroke.cgJoin, miterLimit: ShapeStroke.miterLimit)
+                return tolerance.contains(point)
+            }
+        }
+        let markers = strokeMarkers(for: stroke)
         if markers.contains(where: { $0.ink.contains(point) }) { return true }
         if markers.contains(where: { $0.clearance?.contains(point) == true }) { return false }
         if isOpenPath, appearance.stroke.needsOutline {

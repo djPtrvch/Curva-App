@@ -66,7 +66,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private enum Drag {
         case objects([CanvasObject], focus: UUID)
         case marquee(CGPoint)
-        case gradient(CanvasObject, GradientHandle)
+        case gradient(CanvasObject, GradientHandle, gripOffset: CGFloat)
         case transform(ShapeHandles, ShapeHandle)
         case guide(ArtboardGuide)
         case pen(CGPoint)
@@ -118,6 +118,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private lazy var doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapCanvas(_:)))
     private lazy var holdMarquee = UILongPressGestureRecognizer(target: self, action: #selector(markByHolding(_:)))
     private lazy var singlePan = UIPanGestureRecognizer(target: self, action: #selector(dragOne(_:)))
+    private lazy var resizeGesture = ResizeGesture(target: self, action: #selector(resizeShape(_:)))
     private lazy var twoPan = UIPanGestureRecognizer(target: self, action: #selector(navigateCanvas(_:)))
     private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(navigateCanvas(_:)))
 
@@ -135,6 +136,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         singlePan.require(toFail: holdMarquee)
         singlePan.maximumNumberOfTouches = 1
         singlePan.delegate = self
+        resizeGesture.delegate = self
+        resizeGesture.startsOnHandle = { [weak self] point in self?.resizeTarget(at: point) != nil }
         twoPan.minimumNumberOfTouches = 2
         twoPan.maximumNumberOfTouches = 2
         twoPan.delegate = self
@@ -144,12 +147,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = self
         tap.require(toFail: singlePan)
+        tap.require(toFail: resizeGesture)
         tap.require(toFail: holdMarquee)
         addGestureRecognizer(holdMarquee)
         tap.require(toFail: doubleTap)
         addGestureRecognizer(doubleTap)
         addGestureRecognizer(tap)
         addGestureRecognizer(singlePan)
+        addGestureRecognizer(resizeGesture)
         addGestureRecognizer(twoPan)
         addGestureRecognizer(pinch)
     }
@@ -265,7 +270,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             }
         }
         if let object = gradientObject, let style = object.style {
-            drawGradientHandles(object: object, style: style, in: context)
+            drawGradientHandles(object: object, style: style, shapeHandles: shapeHandles, in: context)
         }
         context.restoreGState()
         shapeHandles?.draw(in: context)
@@ -326,7 +331,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private func shapeHandles(in rows: [LayerRow]) -> ShapeHandles? {
-        guard pathMode == .select, !editingGradient, !samplingColor, !selectingMultiple,
+        guard pathMode == .select, !samplingColor, !selectingMultiple,
               selection.count == 1, let id = selection.first, id != scope,
               let selected = rows.first(where: { $0.id == id }), !selected.hidden, !selected.locked,
               selected.object.kind != .group else { return nil }
@@ -374,6 +379,12 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         return (handles, handle)
     }
 
+    private func resizeTarget(at point: CGPoint) -> (ShapeHandles, ShapeHandle)? {
+        guard guideHandles?.marker(at: point) == nil,
+              let target = shapeTarget(at: point), case .resize = target.1 else { return nil }
+        return target
+    }
+
     private var gradientObject: CanvasObject? {
         guard editingGradient, !selectingMultiple, !samplingColor,
               selection.count == 1, let id = selection.first, let artboard,
@@ -383,53 +394,71 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         return displayed.style?.fill.gradientFill == true ? displayed : nil
     }
 
-    private func drawGradientHandles(object: CanvasObject, style: LayerStyle, in context: CGContext) {
-        let geometry = GradientGeometry(frame: object.localFrame, value: style.gradient)
-        let transform = object.documentTransform
-        let handles = GradientHandle.handles(in: style.gradient)
-        let points = handles.map {
-            geometry.location(of: $0, mode: style.fill, gradient: style.gradient, visualScale: viewport.scale)
-                .applying(transform)
+    private func drawGradientHandles(
+        object: CanvasObject, style: LayerStyle, shapeHandles: ShapeHandles?, in context: CGContext
+    ) {
+        let dragging: (handle: GradientHandle, offset: CGFloat)?
+        if case .gradient(_, let handle, let offset)? = drag {
+            dragging = (handle, offset)
+        } else {
+            dragging = nil
         }
-        guard points.count >= 2 else { return }
+        let grips = gradientGrips(object: object, style: style, avoiding: shapeHandles, dragging: dragging)
+        let start = viewport.documentPoint(at: grips.start)
+        let end = viewport.documentPoint(at: grips.end)
+        let center = viewport.documentPoint(at: grips.center)
+
         context.saveGState()
         defer { context.restoreGState() }
         context.setStrokeColor(CurvaTheme.red.cgColor)
         context.setLineWidth(1.5 / viewport.scale)
-        context.move(to: points[0])
-        context.addLine(to: points[1])
+        context.move(to: start)
+        context.addLine(to: end)
         context.strokePath()
-        let radius = 6 / viewport.scale
-        for (index, point) in points.enumerated() {
-            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-            let fill: CGColor
-            if case .stop(let id) = handles[index] {
-                fill = style.gradient.resolvedStops.first { $0.id == id }?.color.cgColor ?? CurvaTheme.red.cgColor
-            } else {
-                fill = index == 0 ? UIColor.white.cgColor : CurvaTheme.red.cgColor
-            }
-            context.setFillColor(fill)
-            context.fillEllipse(in: rect)
-            context.strokeEllipse(in: rect)
+
+        let angle = atan2(end.y - start.y, end.x - start.x)
+        let headLength = min(16 / viewport.scale, hypot(end.x - start.x, end.y - start.y) / 3)
+        let halfOpening = CGFloat.pi / 4
+        for offset in [-halfOpening, halfOpening] {
+            let arrowAngle = angle + offset
+            context.move(to: end)
+            context.addLine(to: CGPoint(x: end.x - cos(arrowAngle) * headLength,
+                                        y: end.y - sin(arrowAngle) * headLength))
         }
+        context.strokePath()
+
+        let radius = 5 / viewport.scale
+        let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fillEllipse(in: rect)
+        context.strokeEllipse(in: rect)
     }
 
-    private func gradientTarget(at screen: CGPoint) -> (CanvasObject, GradientHandle)? {
-        guard let object = gradientObject, let style = object.style else { return nil }
+    private func gradientGrips(
+        object: CanvasObject, style: LayerStyle, avoiding shapeHandles: ShapeHandles?,
+        dragging: (handle: GradientHandle, offset: CGFloat)? = nil
+    ) -> GradientVectorGrips {
         let geometry = GradientGeometry(frame: object.localFrame, value: style.gradient)
         let transform = object.documentTransform
-        var closest: GradientHandle?
-        var best: CGFloat = 12
-        for handle in GradientHandle.handles(in: style.gradient) {
-            let local = geometry.location(of: handle, mode: style.fill, gradient: style.gradient, visualScale: viewport.scale)
-            let hit = viewport.viewPoint(at: local.applying(transform))
-            let distance = hypot(screen.x - hit.x, screen.y - hit.y)
-            if distance < best {
-                best = distance
-                closest = handle
-            }
+        func onScreen(_ point: CGPoint) -> CGPoint {
+            viewport.viewPoint(at: point.applying(transform))
         }
-        return closest.map { (object, $0) }
+        let start = onScreen(geometry.vectorStart(mode: style.fill, gradient: style.gradient))
+        let center = onScreen(geometry.center)
+        let end = onScreen(geometry.location(of: .direction, mode: style.fill, gradient: style.gradient))
+        let occupied = shapeHandles.map { handles in handles.handles.map { handles.position(of: $0) } } ?? []
+        return GradientVectorGrips(start: start, center: center, end: end, avoiding: occupied, dragging: dragging)
+    }
+
+    private func gradientTarget(at screen: CGPoint) -> (CanvasObject, GradientHandle, CGFloat)? {
+        guard let object = gradientObject, let style = object.style else { return nil }
+        let handles = ShapeHandles(object: object, viewport: viewport)
+        let grips = gradientGrips(object: object, style: style, avoiding: handles)
+        let centerDistance = hypot(screen.x - grips.center.x, screen.y - grips.center.y)
+        let endDistance = hypot(screen.x - grips.end.x, screen.y - grips.end.y)
+        guard min(centerDistance, endDistance) <= 12 else { return nil }
+        if centerDistance <= endDistance { return (object, .center, grips.centerOffset) }
+        return (object, .direction, grips.endOffset)
     }
 
     private func selectionBounds(for id: UUID, hierarchy: LayerHierarchy, rows: [LayerRow]) -> CGRect? {
@@ -597,6 +626,31 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    @objc private func resizeShape(_ gesture: ResizeGesture) {
+        switch gesture.state {
+        case .began:
+            guard canEdit, pendingGestureID == nil, navigationSample == nil,
+                  let (handles, handle) = resizeTarget(at: gesture.start) else { return }
+            if case .marquee? = drag { finishDrag() }
+            guard drag == nil else { return }
+            drag = .transform(handles, handle)
+            updateDrag(delta: gesture.translation, equalSides: gesture.equalSides)
+        case .changed, .ended:
+            guard case .transform(let handles, .resize)? = drag else { return }
+            updateDrag(delta: gesture.translation, equalSides: gesture.equalSides)
+            if gesture.state == .ended {
+                if let edited = previews[handles.object.id], edited != handles.object {
+                    submit(.transform(edited))
+                }
+                finishDrag()
+            }
+        case .cancelled, .failed:
+            if case .transform(_, .resize)? = drag { finishDrag() }
+        default:
+            break
+        }
+    }
+
     @objc private func dragOne(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: self)
         switch gesture.state {
@@ -627,11 +681,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                 drag = .node(handles, target)
             } else if let guide = guideHandles?.marker(at: start) {
                 drag = .guide(guide)
-            } else if let (object, handle) = gradientTarget(at: start) {
-                drag = .gradient(object, handle)
-                gradientInteraction?(true)
             } else if let (handles, handle) = shapeTarget(at: start) {
                 drag = .transform(handles, handle)
+            } else if let (object, handle, offset) = gradientTarget(at: start) {
+                drag = .gradient(object, handle, gripOffset: offset)
+                gradientInteraction?(true)
             } else if selectingMultiple {
                 drag = .marquee(start)
             } else if let object = hitTestObject(at: start), let artboard {
@@ -686,7 +740,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             }
             finishDrag()
         case .cancelled, .failed:
-            if case .gradient(let original, _)? = drag { previewGradient?(original) }
+            if case .gradient(let original, _, _)? = drag { previewGradient?(original) }
             finishDrag()
         default:
             break
@@ -706,7 +760,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let location = gesture.location(in: self)
         switch gesture.state {
         case .began:
-            guard canEdit, canHoldMarquee, pendingGestureID == nil, navigationSample == nil, drag == nil else { return }
+            guard canEdit, canHoldMarquee, pendingGestureID == nil, navigationSample == nil,
+                  !resizeGesture.hasHandle, drag == nil else { return }
             drag = .marquee(holdStart ?? location)
             setNeedsDisplay()
         case .changed, .ended:
@@ -727,7 +782,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private var canHoldMarquee: Bool {
-        pathMode == .select && !selectingMultiple && !samplingColor && !editingGradient
+        pathMode == .select && !selectingMultiple && !samplingColor
     }
 
     private func recordFreehand(at location: CGPoint, final: Bool = false) {
@@ -751,7 +806,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func updateDrag(delta: CGPoint) {
+    private func updateDrag(delta: CGPoint, equalSides: Bool = false) {
         switch drag {
         case .pen(let anchor):
             penPreview = PathNode(anchor: anchor,
@@ -775,9 +830,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                 snapResult = snapped
             }
         case .transform(let handles, let handle):
-            let changed = handles.editing(handle, by: delta)
+            let changed = handles.editing(handle, by: delta, equalSides: equalSides)
             previews = [changed.id: changed]
-        case .gradient(let object, let handle):
+        case .gradient(let object, let handle, _):
             guard var style = object.style else { return }
             let geometry = GradientGeometry(frame: object.localFrame, value: style.gradient)
             let transform = object.documentTransform
@@ -785,7 +840,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             let world = viewport.documentPoint(at: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
             let localDelta = world.applying(transform.inverted())
             let start = handle == .center ? geometry.center :
-                geometry.location(of: handle, mode: style.fill, gradient: style.gradient, visualScale: viewport.scale)
+                geometry.location(of: handle, mode: style.fill, gradient: style.gradient)
             style.gradient = geometry.editing(handle, to: CGPoint(x: start.x + localDelta.x, y: start.y + localDelta.y),
                                               mode: style.fill, original: style.gradient)
             var updated = object
@@ -854,7 +909,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         navigationSample = current
 
         if drag != nil {
-            if case .gradient(let original, _)? = drag { previewGradient?(original) }
+            if case .gradient(let original, _, _)? = drag { previewGradient?(original) }
             finishDrag()
         }
         guard let previous, current != previous else { return }
@@ -872,11 +927,22 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === holdMarquee {
             guard canEdit, canHoldMarquee, pendingGestureID == nil else { return false }
-            holdStart = touch.location(in: self)
+            let point = touch.location(in: self)
+            guard shapeTarget(at: point) == nil, gradientTarget(at: point) == nil else { return false }
+            holdStart = point
             return true
         }
+        if gestureRecognizer === resizeGesture {
+            guard canEdit, pendingGestureID == nil, navigationSample == nil, pathMode == .select,
+                  !samplingColor, !selectingMultiple, selection.count == 1 else { return false }
+            if drag == nil || resizeGesture.hasHandle { return true }
+            if case .marquee? = drag { return true }
+            return false
+        }
         if gestureRecognizer === singlePan {
-            singlePanStart = touch.location(in: self)
+            let point = touch.location(in: self)
+            guard resizeTarget(at: point) == nil else { return false }
+            singlePanStart = point
         }
         guard gestureRecognizer === doubleTap else { return true }
         guard canEdit, !samplingColor, pendingGestureID == nil else { return false }
@@ -891,10 +957,22 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard super.gestureRecognizerShouldBegin(gestureRecognizer) else { return false }
+        if gestureRecognizer === resizeGesture { return navigationSample == nil }
+        if gestureRecognizer === twoPan || gestureRecognizer === pinch || gestureRecognizer === singlePan {
+            return !resizeGesture.hasHandle
+        }
+        return true
+    }
+
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        if gestureRecognizer === resizeGesture || otherGestureRecognizer === resizeGesture {
+            return true
+        }
         let thisNavigates = gestureRecognizer === pinch || gestureRecognizer === twoPan
         let otherNavigates = otherGestureRecognizer === pinch || otherGestureRecognizer === twoPan
         let thisEdits = gestureRecognizer === singlePan || gestureRecognizer === holdMarquee

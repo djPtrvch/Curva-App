@@ -57,6 +57,8 @@ enum AppearanceChecks {
             let empty = try RasterChecks.pixel(in: image, x: 3, y: 17)
             let outward = try RasterChecks.pixel(in: image, x: 40, y: 17)
             let strokes = inward[3] > 230 && empty[3] == 0 && outward[3] > 230
+            let strokeSelection = board.objects[1].contains(CGPoint(x: 39.5, y: 17.5), lineTolerance: 0)
+                && !board.objects[0].contains(CGPoint(x: 3.5, y: 17.5), lineTolerance: 0)
             let belowSeam = try RasterChecks.pixel(in: image, x: 104, y: 24)
             let aboveSeam = try RasterChecks.pixel(in: image, x: 104, y: 20)
             let angular = belowSeam[0] > 170 && belowSeam[2] < 90 && aboveSeam[2] > 170 && aboveSeam[0] < 90
@@ -72,7 +74,7 @@ enum AppearanceChecks {
             let geometry = GradientGeometry(frame: CGRect(x: -30, y: -20, width: 60, height: 40),
                                             value: ShapeGradient())
             let moved = geometry.editing(.center, to: CGPoint(x: 15, y: -10), mode: .angular, original: ShapeGradient())
-            let handles = moved.centerX == 0.75 && moved.centerY == 0.25
+            let handles = moved.centerX == 0.75 && moved.centerY == 0.25 && checksVectorGrips()
             let export = try RasterIO.export(board, from: FileManager.default.temporaryDirectory,
                                              options: RasterExportOptions(), name: "Effects")
             defer { try? FileManager.default.removeItem(at: export.deletingLastPathComponent()) }
@@ -86,30 +88,43 @@ enum AppearanceChecks {
             }
             let packed = try JSONEncoder().encode(board)
             let reopened = try JSONDecoder().decode(Artboard.self, from: packed) == board
+            let migrated = try checksAppearanceMigration(board)
+            let strokeChecks = strokes && strokeSelection
+            let persistence = reopened && fileMatches && migrated
             return ProbeResult(
-                "Angular, stroke and effects", strokes && angular && effects && hex && reopened && handles && picker && fileMatches,
-                "Stroke: \(strokes). Angular and handles: \(angular && handles). Mask, shadow and blur: \(effects). HEX and sampler: \(hex && picker). Reload and export: \(reopened && fileMatches)."
+                "Angular, stroke and effects", strokeChecks && angular && effects && hex && handles && picker && persistence,
+                "Stroke and selection: \(strokeChecks). Angular and handles: \(angular && handles). Mask, shadow and blur: \(effects). HEX and sampler: \(hex && picker). Reload and export: \(reopened && fileMatches). v18: \(migrated)."
             )
         } catch {
             return ProbeResult("Angular, stroke and effects", false, error.localizedDescription)
         }
     }
 
+    private static func checksVectorGrips() -> Bool {
+        let center = CGPoint(x: 84, y: 233)
+        let end = CGPoint(x: 377, y: 233)
+        let grips = GradientVectorGrips(start: center, center: center, end: end, avoiding: [end])
+        let movedEnd = CGPoint(x: end.x + 10, y: end.y)
+        let moved = GradientVectorGrips(start: center, center: center, end: movedEnd, avoiding: [end],
+                                       dragging: (.direction, grips.endOffset))
+        return grips.start == center && grips.center == center && grips.end.y == end.y
+            && abs(grips.end.x - end.x) >= 26 && moved.end.x - grips.end.x == 10 && moved.end.y == end.y
+    }
+
     static func gradientStops() -> ProbeResult {
-        let name = "Gradient color stops and alpha"
+        let name = "Gradient color stop editing"
         do {
             var gradient = ShapeGradient()
             let defaultStops = gradient.resolvedStops
-            guard defaultStops.count == 2, let clearStop = gradient.addStop(),
-                  let extraStop = gradient.addStop() else {
+            guard defaultStops.count == 2, let clearStop = gradient.addStop(at: 0.45),
+                  let extraStop = gradient.addStop(at: 0.25) else {
                 return ProbeResult(name, false, "Could not grow the two default stops to four.")
             }
             gradient.setColor(RGBA(red: 0, green: 1, blue: 0, alpha: 0), for: clearStop)
-            let geometry = GradientGeometry(frame: CGRect(x: -50, y: -50, width: 100, height: 100),
-                                            value: gradient)
-            gradient = geometry.editing(.stop(clearStop), to: CGPoint(x: 10, y: 0),
-                                        mode: .linear, original: gradient)
-            let moved = gradient.resolvedStops.first { $0.id == clearStop }?.position == 0.6
+            gradient.setPosition(0.1, for: defaultStops[0].id)
+            gradient.setPosition(0.9, for: defaultStops[1].id)
+            gradient.setPosition(0.6, for: clearStop)
+            let moved = gradient.resolvedStops.map(\.position) == [0.1, 0.25, 0.6, 0.9]
             var object = CanvasObject(kind: .rectangle, x: 0, y: 0, width: 100, height: 100)
             object.style = LayerStyle(fill: .linear, gradient: gradient)
             let board = Artboard(id: UUID(), width: 100, height: 100, objects: [object])
@@ -120,15 +135,28 @@ enum AppearanceChecks {
             let alpha = left[3] > 230 && middle[3] < 15 && right[3] > 230
             let packed = try JSONEncoder().encode(board)
             let reopened = try JSONDecoder().decode(Artboard.self, from: packed) == board
-            gradient.removeStop(defaultStops[0].id)
+            gradient.removeStop(clearStop)
             gradient.removeStop(extraStop)
-            let removal = gradient.resolvedStops.count == 3 && gradient.resolvedStops[0] == defaultStops[0]
+            gradient.removeStop(defaultStops[0].id)
+            let minimum = gradient.resolvedStops.map(\.id) == defaultStops.map(\.id)
             let migrated = try checksLegacyGradient()
-            return ProbeResult(name, alpha && moved && reopened && removal && migrated,
-                               "Independent alpha: \(alpha). Move stop: \(moved). Reload: \(reopened). Remove stop: \(removal). v10: \(migrated).")
+            return ProbeResult(name, alpha && moved && reopened && minimum && migrated,
+                               "Preserved alpha: \(alpha). Move stops: \(moved). Reload: \(reopened). Minimum two: \(minimum). v10: \(migrated).")
         } catch {
             return ProbeResult(name, false, error.localizedDescription)
         }
+    }
+
+    private static func checksAppearanceMigration(_ board: Artboard) throws -> Bool {
+        var document = try ProjectDocument(name: "Appearance v18")
+        document.artboards = [board]
+        let encoded = try JSONEncoder().encode(document)
+        guard var legacy = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { return false }
+        legacy["schemaVersion"] = 18
+        let payload = try JSONSerialization.data(withJSONObject: legacy)
+        let restored = try ProjectDocument.decode(contents: payload, version: 18)
+        try restored.validate()
+        return restored.schemaVersion == ProjectDocument.currentSchema && restored.artboards == [board]
     }
 
     private static func checksLegacyGradient() throws -> Bool {

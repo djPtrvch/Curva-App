@@ -4,8 +4,10 @@ struct StyleInspector: View {
     let object: CanvasObject
     let interaction: (InspectorInteraction, Bool) -> Void
     let preview: (CanvasObject) -> Void
+    let showGradientVector: () -> Void
     @State private var expanded = true
     @State private var draft: LayerStyle
+    @State private var preferredGradient: FillMode
     @State private var numbers: [String]
     @State private var usesDashes: Bool
     @State private var scrubbing = false
@@ -14,13 +16,15 @@ struct StyleInspector: View {
 
     init(
         object: CanvasObject, interaction: @escaping (InspectorInteraction, Bool) -> Void,
-        preview: @escaping (CanvasObject) -> Void
+        preview: @escaping (CanvasObject) -> Void, showGradientVector: @escaping () -> Void
     ) {
         self.object = object
         self.interaction = interaction
         self.preview = preview
+        self.showGradientVector = showGradientVector
         let style = object.style ?? .fallback(for: object)
         _draft = State(initialValue: style)
+        _preferredGradient = State(initialValue: style.fill == .radial ? .radial : .linear)
         _numbers = State(initialValue: Self.format(style))
         _usesDashes = State(initialValue: style.stroke.dash > 0)
     }
@@ -61,6 +65,9 @@ struct StyleInspector: View {
             InspectorHeading(title: "Appearance", symbol: "paintbrush", main: true)
         }
         .onChange(of: draft) { _, _ in publish() }
+        .onChange(of: draft.fill) { _, mode in
+            if mode == .linear || mode == .radial { preferredGradient = mode }
+        }
         .onChange(of: numbers) { _, _ in publish() }
         .onChange(of: usesDashes) { _, _ in publish() }
         .onChange(of: currentStyle) { _, updated in
@@ -73,33 +80,104 @@ struct StyleInspector: View {
         .onDisappear {
             interaction(.appearanceField, false)
             interaction(.opacity, false)
-            interaction(.gradientCenter, false)
         }
+    }
+
+    private enum FillCategory: Hashable {
+        case solid, gradient
+    }
+
+    private var fillCategory: Binding<FillCategory?> {
+        Binding(
+            get: {
+                if draft.fill == .solid { return .solid }
+                return draft.fill.gradientFill ? .gradient : nil
+            },
+            set: { category in
+                switch category {
+                case .solid: draft.fill = .solid
+                case .gradient:
+                    if !draft.fill.gradientFill {
+                        draft.fill = preferredGradient
+                        showGradientVector()
+                    }
+                case nil: break
+                }
+            }
+        )
     }
 
     private var fillOptions: some View {
         section("Fill", icon: "paintpalette") {
-            LabeledContent("Fill Type") {
-                Picker("Fill Type", selection: $draft.fill) {
-                    ForEach(FillMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-                }
-                .labelsHidden()
+            Picker("Fill Type", selection: fillCategory) {
+                Text("Solid").tag(Optional(FillCategory.solid))
+                Text("Gradient").tag(Optional(FillCategory.gradient))
             }
+            .pickerStyle(.segmented)
+
             if draft.fill == .solid {
                 colorPicker("Fill Color", selection: $draft.customFill, fallback: object.color)
             } else if draft.fill.gradientFill {
-                GradientStopFields(gradient: $draft.gradient, interaction: interaction)
-                if draft.fill != .radial { numberField("Gradient Angle", index: 0) }
-                gradientCenter("Center X", value: $draft.gradient.centerX)
-                gradientCenter("Center Y", value: $draft.gradient.centerY)
+                HStack(spacing: 8) {
+                    gradientTypeButton(.linear, title: "Linear")
+                    gradientTypeButton(.radial, title: "Radial")
+                }
+                if draft.fill == .angular {
+                    Text("Saved angular gradient")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    GradientStopFields(gradient: $draft.gradient, interaction: interaction)
+                }
+            } else {
+                Text("Saved without a fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func gradientTypeButton(_ mode: FillMode, title: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        let selected = draft.fill == mode
+        return Button {
+            draft.fill = mode
+            showGradientVector()
+        } label: {
+            VStack(spacing: 4) {
+                gradientTypePreview(mode)
+                    .frame(height: 32)
+                    .clipShape(shape)
+                    .overlay {
+                        shape.strokeBorder(selected ? Color(uiColor: CurvaTheme.orange) : Color.primary.opacity(0.2),
+                                           lineWidth: selected ? 2 : 1)
+                    }
+                Text(title)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func gradientTypePreview(_ mode: FillMode) -> some View {
+        let light = Color(white: 0.64)
+        let dark = Color(white: 0.25)
+        if mode == .radial {
+            RadialGradient(colors: [light, dark], center: .center, startRadius: 0, endRadius: 52)
+        } else {
+            LinearGradient(colors: [dark, light], startPoint: .top, endPoint: .bottom)
         }
     }
 
     private var strokeOptions: some View {
         section("Stroke", icon: "pencil.tip") {
             colorPicker("Stroke Color", selection: $draft.stroke.customColor, fallback: draft.stroke.color)
-            numberField("Width", index: 1)
+            numberField("Width", index: 0)
             if !object.isOpenPath {
                 LabeledContent("Position") {
                     Picker("Stroke Position", selection: Binding(
@@ -118,11 +196,44 @@ struct StyleInspector: View {
                 strokeEndPicker("End", atStart: false)
                 Divider()
             }
+            strokeJoinPicker
             InspectorToggleRow(title: "Dashed", isOn: dashed)
             if usesDashes {
-                numberField("Dash Length", index: 2)
-                numberField("Gap Length", index: 3)
+                numberField("Dash Length", index: 1)
+                numberField("Gap Length", index: 2)
+                if !object.isOpenPath {
+                    dashCapPicker
+                }
             }
+        }
+    }
+
+    private var strokeJoinPicker: some View {
+        let join = Binding(
+            get: { draft.stroke.join ?? .round },
+            set: { draft.stroke.join = $0 }
+        )
+        return LabeledContent("Join") {
+            Picker("Join", selection: join) {
+                ForEach(StrokeJoin.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            .labelsHidden()
+        }
+    }
+
+    private var dashCapPicker: some View {
+        let cap = Binding(
+            get: { draft.stroke.startCap },
+            set: {
+                draft.stroke.cap = $0
+                draft.stroke.startMarker = nil
+            }
+        )
+        return LabeledContent("Dash Cap") {
+            Picker("Dash Cap", selection: cap) {
+                ForEach(StrokeCap.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            .labelsHidden()
         }
     }
 
@@ -194,8 +305,12 @@ struct StyleInspector: View {
             set: { enabled in
                 usesDashes = enabled
                 if enabled {
-                    numbers[2] = "24"
-                    numbers[3] = "24"
+                    for index in 1...2 {
+                        let length = InspectorNumber.parse(numbers[index]) ?? 0
+                        if length <= 0 || length > 3_000 {
+                            numbers[index] = "24"
+                        }
+                    }
                 }
             }
         )
@@ -208,21 +323,13 @@ struct StyleInspector: View {
         ), onEditing: { interaction(.appearanceColor, $0) })
     }
 
-    private func gradientCenter(_ title: String, value: Binding<Double?>) -> some View {
-        let binding = Binding(get: { value.wrappedValue ?? 0.5 }, set: { value.wrappedValue = $0 })
-        return InspectorSliderField(title: title, value: binding, range: 0...1, defaultValue: 0.5, step: 0.01, percent: true) {
-            interaction(.gradientCenter, $0)
-        }
-    }
-
     private func numberField(_ title: String, index: Int) -> some View {
         InspectorFieldRow(title: title) {
             let limits: ClosedRange<Double> = switch index {
-            case 0: -3_600...3_600
-            case 1: 0...ShapeStroke.maximumWidth
+            case 0: 0...ShapeStroke.maximumWidth
             default: 0.1...3_000
             }
-            let defaults = [ShapeGradient().angle, LayerStyle.fallback(for: object).stroke.width, 24, 24]
+            let defaults = [LayerStyle.fallback(for: object).stroke.width, 24, 24]
             InspectorNumericField(title: title, text: $numbers[index], focus: $fieldFocus,
                                   key: index, range: limits, defaultValue: defaults[index]) { scrubbing = $0 }
         }
@@ -231,15 +338,11 @@ struct StyleInspector: View {
     private var candidate: LayerStyle? {
         var edited = draft
         if object.kind != .image && object.kind != .text && object.kind != .group {
-            guard let width = InspectorNumber.parse(numbers[1]) else { return nil }
+            guard let width = InspectorNumber.parse(numbers[0]) else { return nil }
             edited.stroke.width = width
-            if edited.fill == .linear || edited.fill == .angular {
-                guard let angle = InspectorNumber.parse(numbers[0]) else { return nil }
-                edited.gradient.angle = angle
-            }
             if usesDashes {
-                guard let dash = InspectorNumber.parse(numbers[2]), dash > 0,
-                      let gap = InspectorNumber.parse(numbers[3]), gap > 0 else { return nil }
+                guard let dash = InspectorNumber.parse(numbers[1]), dash > 0,
+                      let gap = InspectorNumber.parse(numbers[2]), gap > 0 else { return nil }
                 edited.stroke.dash = dash
                 edited.stroke.gap = gap
             } else {
@@ -258,6 +361,6 @@ struct StyleInspector: View {
     }
 
     private static func format(_ style: LayerStyle) -> [String] {
-        [style.gradient.angle, style.stroke.width, style.stroke.dash, style.stroke.gap].map { String($0) }
+        [style.stroke.width, style.stroke.dash, style.stroke.gap].map { String($0) }
     }
 }
