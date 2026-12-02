@@ -9,6 +9,8 @@ enum CanvasEdit {
     case deleteLayers(Set<UUID>)
     case moveLayer(Int)
     case group(Set<UUID>)
+    case outlineStroke
+    case boolean(BooleanOperation, Set<UUID>, onSaved: () -> Void)
     case canvasAids(ArtboardAids)
     case align(Set<UUID>, CanvasAlignment, AlignmentReference, UUID?)
     case move(UUID, LayerPlacement)
@@ -43,7 +45,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     @State private var panel: Panel?
     @State private var collapsedGroups: Set<UUID> = []
     @State private var selectingMultiple = false
-    @State private var samplingColor = false
     @State private var selectedNodeIndex: Int?
     @State private var showingBrushProfiles = false
     @State private var adjustingStrokeWidth = false
@@ -62,8 +63,17 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         return selection.flatMap { hierarchy.byID[$0] }
     }
 
+    private var canWarpSelection: Bool {
+        guard !selectingMultiple, let object = selected,
+              !object.hidden, !hierarchy.isLocked(object.id) else { return false }
+        switch object.kind {
+        case .rectangle, .roundedRectangle, .ellipse, .polygon, .line, .path: return true
+        case .image, .group, .text: return false
+        }
+    }
+
     private var editingGradient: Bool {
-        guard pathMode == .select, !samplingColor, !selectingMultiple else { return false }
+        guard pathMode == .select, !selectingMultiple else { return false }
         let fill = selected?.style?.fill
         return fill == .linear || fill == .radial
     }
@@ -104,7 +114,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         }
         .onChange(of: selection) { _, id in
             selectedNodeIndex = nil
-            samplingColor = false
             if !selectingMultiple, let id, id != groupScope, let layer = hierarchy.byID[id] {
                 groupScope = layer.parentID
             }
@@ -133,10 +142,10 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         EditorCanvas(
             artboard: artboard, selection: highlighted,
             scope: groupScope, selectingMultiple: selectingMultiple,
-            samplingColor: samplingColor, editingGradient: editingGradient,
+            editingGradient: editingGradient,
             gradientInteraction: { interaction(.gradientHandle, $0) }, previewGradient: preview,
             images: images, zoom: zoom, canEdit: !busy,
-            select: tapObject, selectArea: selectMarquee, sampled: applySample,
+            select: tapObject, selectArea: selectMarquee,
             pathMode: pathMode, drawingStroke: pathMode == .brush ? brushStroke : pencilStyle,
             eraserDiameter: eraserDiameter, showStrokeWidthPreview: adjustingStrokeWidth, penNodes: penDraft.nodes,
             appendPenNode: { penDraft.append($0) }, closePen: { finishPen(closed: true) },
@@ -176,13 +185,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private var tools: some View {
         ScrollView {
             VStack(spacing: 6) {
-                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple && !samplingColor) {
-                    samplingColor = false
+                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple) {
                     if selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
                 }
                 toolButton("Select Multiple", caption: "Multi", symbol: "checkmark.circle", active: selectingMultiple) {
-                    samplingColor = false
                     if !selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
                 }
@@ -205,6 +212,15 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 toolButton("Vector Eraser", caption: "Eraser", symbol: EditorSymbols.eraser, active: pathMode == .eraser) {
                     setPathMode(pathMode == .eraser ? .select : .eraser)
                 }
+                toolButton("Knife", caption: "Knife", symbol: EditorSymbols.knife, active: pathMode == .knife) {
+                    setPathMode(pathMode == .knife ? .select : .knife)
+                }
+                .disabled(pathMode != .knife && (selectingMultiple || selected == nil || selected?.kind == .image
+                    || selected?.kind == .text || selected?.kind == .group || hierarchy.isLocked(selection)))
+                toolButton("Warp", caption: "Warp", symbol: EditorSymbols.warp, active: pathMode == .warp) {
+                    setPathMode(pathMode == .warp ? .select : .warp)
+                }
+                .disabled(pathMode != .warp && !canWarpSelection)
                 toolButton("Node Tool", caption: "Nodes", symbol: EditorSymbols.nodes, active: pathMode == .nodes) {
                     setPathMode(pathMode == .nodes ? .select : .nodes)
                 }
@@ -226,13 +242,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 Divider().padding(.horizontal, 9).padding(.vertical, 2)
                 toolButton("Add Text", caption: "Text", symbol: "textformat", active: false) { insert(.text) }
                     .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
-                Divider().padding(.horizontal, 9).padding(.vertical, 2)
-                toolButton("Eyedropper", caption: "Sample", symbol: "eyedropper", active: samplingColor) {
-                    setPathMode(.select)
-                    samplingColor.toggle()
-                }
-                .disabled(selectingMultiple || selected == nil || selected?.kind == .image || selected?.kind == .group
-                          || hierarchy.isLocked(selection))
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
@@ -293,7 +302,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     private func insert(_ kind: ShapeKind) {
         setPathMode(.select)
-        samplingColor = false
         if selectingMultiple { toggleMultipleSelection() }
         edit(.add(kind))
     }
@@ -308,7 +316,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         pathMode = mode
         guard mode != .select else { return }
         if selectingMultiple { toggleMultipleSelection() }
-        samplingColor = false
     }
 
     private var penCommands: some View {
@@ -335,8 +342,8 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
            let row = hierarchy.rows().first(where: { $0.id == object.id }), !row.hidden, !row.locked {
             if let path = object.vectorPath {
                 if let index = selectedNodeIndex, let location = path.nodeLocation(index) {
-                    let handles = PathHandles(object: object, path: path)
                     floatingCommands {
+                        let handles = PathHandles(object: object, path: path)
                         commandButton("Delete Point", symbol: EditorSymbols.deletePoint) {
                             commitNodeEdit(handles.deleting(index: index))
                         }
@@ -386,19 +393,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private func commitNodeEdit(_ object: CanvasObject?) {
         guard !busy, let object else { return }
         commitGesture(.transform(object)) { _ in }
-    }
-
-    private func applySample(_ color: RGBA) {
-        guard var object = selected, object.kind != .image, object.kind != .group else { return }
-        var style = object.style ?? .fallback(for: object)
-        if object.isOpenPath { style.stroke.customColor = color }
-        else {
-            style.fill = .solid
-            style.customFill = color
-        }
-        object.style = style
-        samplingColor = false
-        edit(.replace(object))
     }
 
     private func footer(panelWidth: CGFloat) -> some View {
@@ -563,11 +557,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     private var selectionCommands: some View {
         HStack(spacing: 4) {
-            if samplingColor {
-                Label("Tap a color on the canvas", systemImage: "eyedropper")
-                    .font(.subheadline)
-                commandButton("Cancel", symbol: EditorSymbols.cancel) { samplingColor = false }
-            } else if selectingMultiple {
+            if selectingMultiple {
                 multiSelectionCommands
             } else if let selected {
                 objectCommands(selected)
@@ -589,6 +579,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 marked.removeAll()
             }
             .disabled(busy || marked.count < 2)
+            booleanCommands
             commandButton("Clear Selection", symbol: EditorSymbols.clearSelection) { marked.removeAll() }
                 .disabled(marked.isEmpty)
             commandDivider
@@ -597,6 +588,26 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             }
             .disabled(busy || hierarchy.deletionSet(for: marked) == nil)
         }
+    }
+
+    private var booleanCommands: some View {
+        Menu {
+            ForEach(BooleanOperation.allCases, id: \.self) { operation in
+                Button {
+                    edit(.boolean(operation, marked, onSaved: {
+                        selectingMultiple = false
+                        marked.removeAll()
+                    }))
+                } label: {
+                    Label(operation.rawValue, systemImage: EditorSymbols.booleanOperation(operation))
+                }
+            }
+        } label: {
+            commandIcon(EditorSymbols.boolean)
+        }
+        .accessibilityLabel("Boolean Operations")
+        .help("Boolean Operations")
+        .disabled(busy || hierarchy.booleanOperands(for: marked) == nil)
     }
 
     private func groupingButton(_ title: String, grouped: Bool, action: @escaping () -> Void) -> some View {
@@ -698,7 +709,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             object: selected,
             interaction: interaction, preview: preview,
             showGradientVector: {
-                samplingColor = false
                 setPathMode(.select)
             }
         )
@@ -795,6 +805,10 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         let siblings = hierarchy.directChildren(of: selected.parentID)
         return HStack(spacing: 4) {
             groupCommands(selected, locked: editingLocked)
+            if selected.canOutlineStroke {
+                commandButton("Outline Stroke", symbol: EditorSymbols.outlineStroke) { edit(.outlineStroke) }
+                    .disabled(editingLocked || selected.hidden)
+            }
             commandButton("Duplicate", symbol: "plus.square.on.square") { edit(.duplicate) }
                 .disabled(editingLocked)
             commandDivider

@@ -1,7 +1,7 @@
 import CoreGraphics
 
 enum PathEditMode: Equatable {
-    case select, pen, pencil, brush, eraser, nodes
+    case select, pen, pencil, brush, eraser, knife, warp, nodes
 
     var drawsFreehand: Bool { self == .pencil || self == .brush }
 }

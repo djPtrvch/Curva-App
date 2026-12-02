@@ -4,7 +4,7 @@ struct StrokeMarkerGeometry {
     let ink: CGPath
     let clearance: CGPath?
 
-    init?(style: StrokeMarker, from inward: CGPoint, to endpoint: CGPoint, width: CGFloat) {
+    init?(style: StrokeMarker, from inward: CGPoint, to endpoint: CGPoint, width: CGFloat, shaftWidth: CGFloat) {
         let dx = endpoint.x - inward.x
         let dy = endpoint.y - inward.y
         let distance = hypot(dx, dy)
@@ -17,17 +17,30 @@ struct StrokeMarkerGeometry {
         }
 
         let marker = CGMutablePath()
-        clearance = style == .ring ? CGPath(ellipseIn: Self.circle(at: endpoint, radius: width * 1.2), transform: nil) : nil
+        // The shaft must stop inside the head, before it is wider than the arrow tip.
+        func shaftClearance(from along: CGFloat) -> CGPath {
+            let reach = 2 * max(1, shaftWidth / width)
+            let path = CGMutablePath()
+            path.move(to: point(along, -reach))
+            path.addLine(to: point(reach, -reach))
+            path.addLine(to: point(reach, reach))
+            path.addLine(to: point(along, reach))
+            path.closeSubpath()
+            return path
+        }
+
         switch style {
         case .none, .butt, .round, .square:
             return nil
         case .sharpArrow:
+            clearance = shaftClearance(from: -0.5 * shaftWidth / width)
             marker.move(to: point(0.65, 0))
             marker.addLine(to: point(-3.65, 2.6))
             marker.addLine(to: point(-3.65, -2.6))
             marker.closeSubpath()
             ink = marker
         case .draftingArrow:
+            clearance = shaftClearance(from: -0.15)
             let tip: CGFloat = 0.4
             let arm: CGFloat = 2.8
             marker.move(to: point(tip - arm, arm))
@@ -35,8 +48,10 @@ struct StrokeMarkerGeometry {
             marker.addLine(to: point(tip - arm, -arm))
             ink = marker.copy(strokingWithWidth: width * 0.65, lineCap: .butt, lineJoin: .miter, miterLimit: 4)
         case .dot:
+            clearance = nil
             ink = CGPath(ellipseIn: Self.circle(at: endpoint, radius: width * 1.25), transform: nil)
         case .ring:
+            clearance = CGPath(ellipseIn: Self.circle(at: endpoint, radius: width * 1.2), transform: nil)
             marker.addEllipse(in: Self.circle(at: endpoint, radius: width * 1.55))
             ink = marker.copy(strokingWithWidth: width * 0.7, lineCap: .round, lineJoin: .round, miterLimit: 4)
         }
@@ -74,7 +89,7 @@ extension CanvasObject {
         func marker(_ style: StrokeMarker, at anchor: PathPoint, inward: PathPoint?, scale: Double?) -> StrokeMarkerGeometry? {
             guard style.decorates, let inward else { return nil }
             return StrokeMarkerGeometry(style: style, from: inward.cgPoint.applying(transform),
-                                        to: anchor.cgPoint.applying(transform), width: width * CGFloat(scale ?? 1))
+                                        to: anchor.cgPoint.applying(transform), width: width * CGFloat(scale ?? 1), shaftWidth: width)
         }
 
         let first = nodes[0]

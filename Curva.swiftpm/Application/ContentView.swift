@@ -598,6 +598,13 @@ struct ContentView: View {
             let focus: UUID?
             let changed: Bool
             switch edit {
+            case .cut(let knife, let artboardID, let objectID):
+                guard document.artboards[index].id == artboardID, selection == objectID else {
+                    completion(false)
+                    return
+                }
+                focus = objectID
+                changed = knife.apply(to: &document.artboards[index], objectID: objectID)
             case .erase(let eraser, let artboardID, let scope):
                 guard document.artboards[index].id == artboardID else {
                     completion(false)
@@ -621,6 +628,9 @@ struct ContentView: View {
             case .move(let objects, let id):
                 focus = id
                 changed = document.artboards[index].translateObjects(objects, focused: id)
+            case .warp(let original, let replacement):
+                focus = original.id
+                changed = document.artboards[index].applyWarp(from: original, to: replacement)
             case .transform(let object):
                 focus = object.id
                 changed = document.artboards[index].applyShapeTransform(object)
@@ -658,6 +668,15 @@ struct ContentView: View {
         } else if case .group(let ids) = edit {
             guard let id = workspace.groupLayers(ids) else { return }
             nextSelection = id
+        } else if case .boolean(let operation, let ids, let onSaved) = edit {
+            do {
+                nextSelection = try workspace.applyBoolean(operation, to: ids)
+                document.artboards[boardIndex] = workspace
+                apply(.change(document, nextSelection), then: onSaved)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            return
         } else if case .move(let id, let placement) = edit {
             guard workspace.moveLayer(id, to: placement) else { return }
             nextSelection = id
@@ -704,12 +723,18 @@ struct ContentView: View {
             }
 
             switch edit {
-            case .add, .group, .move, .deleteLayers, .revealAll, .unlockAll, .canvasAids, .align:
+            case .add, .group, .boolean, .move, .deleteLayers, .revealAll, .unlockAll, .canvasAids, .align:
                 return
             case .replace(let replacement):
                 guard replacement.id == object.id, replacement.isValid else { return }
                 workspace.objects[index] = replacement
                 nextSelection = replacement.id
+            case .outlineStroke:
+                guard let id = workspace.outlineStroke(object.id) else {
+                    error = "Curva could not create an editable outline for this stroke."
+                    return
+                }
+                nextSelection = id
             case .renameLayer(_, let name):
                 guard let title = try? ProjectDocument.normalizedName(name), title != object.displayName else { return }
                 workspace.objects[index].layerName = title == object.kind.rawValue ? nil : title

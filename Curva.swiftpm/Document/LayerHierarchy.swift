@@ -225,6 +225,16 @@ extension Artboard {
         return children.filter { $0.kind != .group }
     }
 
+    mutating func applyWarp(from original: CanvasObject, to replacement: CanvasObject) -> Bool {
+        guard original.id == replacement.id, original.parentID == replacement.parentID,
+              replacement.kind == .path, replacement.isValid, replacement != original,
+              let index = objects.firstIndex(of: original),
+              let row = LayerHierarchy(objects).rows().first(where: { $0.id == original.id }),
+              !row.hidden, !row.locked else { return false }
+        objects[index] = replacement
+        return true
+    }
+
     mutating func applyShapeTransform(_ changed: CanvasObject) -> Bool {
         guard let index = objects.firstIndex(where: { $0.id == changed.id }),
               objects[index].kind == changed.kind, changed.kind != .group,

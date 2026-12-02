@@ -1,0 +1,40 @@
+Curva · Stage 07 · Build 48
+iPadOS 27.2.1
+Compiler ≥ 6.2 · Swift language 5.x
+UIKit taps: 0
+PASS · Core Graphics booleans: Four operations, a hole and a self-intersection matched sample points.
+PASS · Core Image: Inverted white pixel: [0, 0, 0, 255].
+PASS · Image I/O PNG: Two decoded alpha values: [255, 0].
+PASS · Core Text outline: Glyph A has a drawable outline.
+PASS · Core Graphics PDF: 1 page, 120.0 × 80.0 pt.
+PASS · Local atomic write: Read back the test file after replacement.
+PASS · Project recovery: Reopened the latest save, recovered a damaged revision and saved again.
+PASS · Project name conflicts: Conflict kept the original: true. Save As: true. Replace: true.
+PASS · Canvas geometry: Zoom anchor: true. Rotated hit: true. Flipped line hit: true. Two-finger navigation: true.
+PASS · Selection handles: Anchored resize: true. Corners: true. Rotation: true. Reload: true. Hit targets: true. Linked corners and polygon: true. Polygon handles: true. Equal sides: true.
+PASS · Vector paths: Cubic and fill: true. Node edit: true. Reopened: true. v13: true.
+PASS · Path editing: Draft history: true. Split: true. Delete: true. Point type: true. Convert: true.
+PASS · Pencil paths: Line and final sample: true. Cubics: true. Simplified: true. Corner: true.
+PASS · Vector brush: Saved stroke and path: true. Thick stroke: true. Square cap: true. Width edit: true.
+PASS · Stroke profiles and markers: Tapered: true. Uniform: true. Ring: true. Arrow: true. Bounds: true. Saved: true. v14: true.
+PASS · Brush profiles and ends: Independent caps: true. Wedge: true. Directional nib: true. Four profiles: true. Marker sizes: true.
+PASS · Vector eraser: Compound hole: true. Locked layer: true. Editable split: true. Ends: true. Reopened: true.
+PASS · Editable boolean geometry: Four operations, grouped transforms, editable holes, save round-trip, edge contact, self-intersection and locked layers.
+PASS · Editable stroke outline: Three placements, dashes, brush profile and ring, retained fill, shared opacity, and reopen.
+PASS · Arrow shaft clearance: Both arrow styles clear the shaft at the head in rendering and Outline Stroke.
+PASS · Vector knife: Closed parts meet at the cut, holes survive, open curves remain editable, and incomplete cuts leave the document intact.
+PASS · Editable path warp: Corner movement, fold rejection, adaptive Bézier subdivision, compound hole, and reopening.
+PASS · Warp preview during save: Kept both previews while the original was displayed: true. Adopted the saved frame and contour together: true.
+PASS · Foundation migration: v1 migration, v11 gradient preservation, and justified text round-trip.
+PASS · JPEG EXIF orientation: Stored 32 × 16; decoded 16 × 32.
+PASS · Raster round-trip: PNG crop and alpha: true. JPEG background: true. Sizes: true. Original hash: true.
+PASS · Cover composition: Custom size and saved layers match. Text: true. Photo: true. Shape: true. Transparency: true.
+PASS · Artboard styles: Import and two artboards reopened. Linear gradient: true. Dashed stroke: true. Multiply at 50%: true.
+PASS · Live inspector: Intermediate previews left the stored revision intact. The final edit, including empty text, reopened and round-tripped through undo and redo snapshots.
+PASS · Numeric inspector changes: Decimal and integer resolution: true. Range limits: true. 400 px drawing and legacy widths: true. Original size: true.
+PASS · Canvas grouping: Multiple selection, nested order, group displacement, inherited lock, ungroup, batch deletion and reopen passed. Export visibility: true.
+PASS · Guides, snap and alignment: Snap tolerance: true. Align and distribute: true. Reopened: true. Clean export: true. Guide handles and ruler position: true.
+PASS · 16 blend modes: All sampled pixels matched Core Graphics with partially transparent layers.
+PASS · Angular, stroke and effects: Stroke and selection: true. Angular and handles: true. Mask, shadow and blur: true. HEX and sampler: true. Reload and export: true. v18: true.
+PASS · Gradient color stop editing: Preserved alpha: true. Move stops: true. Reload: true. Minimum two: true. v10: true.
+PASS · Editor SF Symbols: Artboards, Pencil, Brush, Eraser, Nodes, Save, Align, Flip, Text Alignment, Polygon, and object command symbols are available.

@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 06 · Build 40",
+            "Curva · Stage 07 · Build 48",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -143,11 +143,13 @@ struct DiagnosticsView: View {
     private func checkEditorSymbols() -> ProbeResult {
         var names: [String] = [EditorSymbols.save, ShapeKind.polygon.symbol]
         names.append(contentsOf: [EditorSymbols.artboards, EditorSymbols.nodes, EditorSymbols.pencil])
-        names.append(contentsOf: [EditorSymbols.brush, EditorSymbols.eraser])
+        names.append(contentsOf: [EditorSymbols.brush, EditorSymbols.eraser, EditorSymbols.knife])
         names.append(contentsOf: [
             EditorSymbols.removeDraftPoint, EditorSymbols.finishPath, EditorSymbols.closePath,
-            EditorSymbols.deletePoint, EditorSymbols.convertToPath, EditorSymbols.cancel, EditorSymbols.clearSelection
+            EditorSymbols.deletePoint, EditorSymbols.convertToPath, EditorSymbols.boolean,
+            EditorSymbols.cancel, EditorSymbols.clearSelection, EditorSymbols.outlineStroke, EditorSymbols.warp
         ])
+        names.append(contentsOf: BooleanOperation.allCases.map { EditorSymbols.booleanOperation($0) })
         names.append(contentsOf: CanvasAlignment.allCases.map { EditorSymbols.alignment($0) })
         names.append(contentsOf: [
             EditorSymbols.hide, EditorSymbols.show, EditorSymbols.lock, EditorSymbols.unlock,
@@ -185,6 +187,12 @@ struct DiagnosticsView: View {
         checks.append(VectorPathChecks.decoratedStrokes())
         checks.append(VectorPathChecks.brushProfilesAndCaps())
         checks.append(VectorPathChecks.eraser())
+        checks.append(BooleanGeometryChecks.run())
+        checks.append(StrokeOutlineChecks.run())
+        checks.append(ArrowClearanceChecks.run())
+        checks.append(KnifeChecks.run())
+        checks.append(PathWarpChecks.run())
+        checks.append(CanvasSurface.checkWarpPreviewHandoff())
         checks.append(CanvasChecks.migration())
         let rasterResults = await RasterChecks.run()
         checks.append(contentsOf: rasterResults)

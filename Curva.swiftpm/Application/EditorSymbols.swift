@@ -18,16 +18,29 @@ enum EditorSymbols {
     static let pencil = "pencil"
     static let brush = "paintbrush.pointed.fill"
     static let eraser = "eraser"
+    static let knife = "scissors"
 
     static let removeDraftPoint = "arrow.uturn.backward"
     static let finishPath = "checkmark"
     static let closePath = "square"
     static let deletePoint = "minus.circle"
+    static let boolean = "square.on.square"
+    static let warp = "skew"
+    static let outlineStroke = "square.inset.filled"
     static let convertToPath = "square.dashed"
     static let cancel = "xmark"
     static let clearSelection = "xmark.circle"
 
     static let save = "square.and.arrow.down"
+
+    static func booleanOperation(_ operation: BooleanOperation) -> String {
+        switch operation {
+        case .union: "plus.square"
+        case .subtract: "minus.square"
+        case .intersect: "square.on.square.intersection.dashed"
+        case .xor: "square.split.2x1"
+        }
+    }
 
     static func textAlignment(_ alignment: TextParagraphAlignment) -> String {
         switch alignment {

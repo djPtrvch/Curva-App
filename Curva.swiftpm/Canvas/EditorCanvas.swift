@@ -9,10 +9,12 @@ struct CanvasZoom: Equatable {
 }
 
 enum CanvasGestureEdit {
+    case cut(VectorKnife, artboardID: UUID, objectID: UUID)
     case erase(VectorEraser, artboardID: UUID, scope: UUID?)
     case addPath(CanvasObject, artboardID: UUID)
     case move([CanvasObject], focus: UUID)
     case transform(CanvasObject)
+    case warp(original: CanvasObject, replacement: CanvasObject)
     case guides(artboardID: UUID, aids: ArtboardAids)
 }
 
@@ -23,7 +25,6 @@ struct EditorCanvas: UIViewRepresentable {
     let selection: Set<UUID>
     let scope: UUID?
     let selectingMultiple: Bool
-    let samplingColor: Bool
     let editingGradient: Bool
     let gradientInteraction: (Bool) -> Void
     let previewGradient: (CanvasObject) -> Void
@@ -32,7 +33,6 @@ struct EditorCanvas: UIViewRepresentable {
     let canEdit: Bool
     let select: (UUID?) -> Void
     let selectArea: (Set<UUID>) -> Void
-    let sampled: (RGBA) -> Void
     let pathMode: PathEditMode
     let drawingStroke: ShapeStroke
     let eraserDiameter: Double
@@ -50,10 +50,10 @@ struct EditorCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: CanvasSurface, context: Context) {
         view.update(
-            artboard: artboard, selection: selection, scope: scope, selectingMultiple: selectingMultiple, samplingColor: samplingColor, editingGradient: editingGradient,
+            artboard: artboard, selection: selection, scope: scope, selectingMultiple: selectingMultiple, editingGradient: editingGradient,
             gradientInteraction: gradientInteraction, previewGradient: previewGradient,
             images: images, zoom: zoom, canEdit: canEdit, select: select, selectArea: selectArea,
-            sampled: sampled, pathMode: pathMode, drawingStroke: drawingStroke, eraserDiameter: eraserDiameter,
+            pathMode: pathMode, drawingStroke: drawingStroke, eraserDiameter: eraserDiameter,
             showStrokeWidthPreview: showStrokeWidthPreview,
             penNodes: penNodes, appendPenNode: appendPenNode,
             closePen: closePen, selectedNodeIndex: selectedNodeIndex,
@@ -72,6 +72,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         case pen(CGPoint)
         case freehand(ShapeStroke)
         case erase(CGFloat)
+        case knife(CGPoint)
+        case warp(PathWarp, Int, CanvasObject)
         case node(PathHandles, PathHandles.Target)
     }
 
@@ -90,7 +92,6 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private var selection: Set<UUID> = []
     private var scope: UUID?
     private var selectingMultiple = false
-    private var samplingColor = false
     private var editingGradient = false
     private var gradientInteraction: ((Bool) -> Void)?
     private var previewGradient: ((CanvasObject) -> Void)?
@@ -107,11 +108,13 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private var previews: [UUID: CanvasObject] = [:]
     private var previewAids: ArtboardAids?
     private var marquee: CGRect?
+    private var knifeEnd: CGPoint?
+    private var warpPreview: PathWarp?
+    private var savedWarp: (object: CanvasObject, cage: PathWarp)?
     private var snapping: CanvasSnap?
     private var snapResult: CanvasSnap.Result?
     private var select: ((UUID?) -> Void)?
     private var selectArea: ((Set<UUID>) -> Void)?
-    private var sampled: ((RGBA) -> Void)?
     private var commitGesture: CanvasGestureHandler?
     private var pendingGestureID: UUID?
 
@@ -162,11 +165,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { return nil }
 
     func update(
-        artboard: Artboard, selection: Set<UUID>, scope: UUID?, selectingMultiple: Bool, samplingColor: Bool, editingGradient: Bool,
+        artboard: Artboard, selection: Set<UUID>, scope: UUID?, selectingMultiple: Bool, editingGradient: Bool,
         gradientInteraction: @escaping (Bool) -> Void, previewGradient: @escaping (CanvasObject) -> Void,
         images: [UUID: CGImage], zoom: CanvasZoom, canEdit: Bool,
         select: @escaping (UUID?) -> Void, selectArea: @escaping (Set<UUID>) -> Void,
-        sampled: @escaping (RGBA) -> Void, pathMode: PathEditMode, drawingStroke: ShapeStroke, eraserDiameter: Double,
+        pathMode: PathEditMode, drawingStroke: ShapeStroke, eraserDiameter: Double,
         showStrokeWidthPreview: Bool, penNodes: [PathNode],
         appendPenNode: @escaping (PathNode) -> Void, closePen: @escaping () -> Void,
         selectedNodeIndex: Int?, pickNode: @escaping (Int) -> Void, commitGesture: @escaping CanvasGestureHandler
@@ -174,13 +177,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let changedBoard = self.artboard?.id != artboard.id
         let reset = changedBoard || self.zoom != zoom
             || self.artboard?.width != artboard.width || self.artboard?.height != artboard.height
-        let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple || self.samplingColor != samplingColor || self.editingGradient != editingGradient
+        let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple || self.editingGradient != editingGradient
         let redraw = self.artboard != artboard || self.selection != selection || reset || changedMode
             || self.showStrokeWidthPreview != showStrokeWidthPreview
             || (showStrokeWidthPreview && (self.drawingStroke != drawingStroke || self.eraserDiameter != eraserDiameter))
             || self.penNodes != penNodes || self.selectedNodeIndex != selectedNodeIndex
             || self.images.count != images.count || images.keys.contains { self.images[$0] == nil }
         if changedBoard { pendingGestureID = nil }
+        if changedBoard || self.pathMode != pathMode || self.selection != selection { savedWarp = nil }
         self.pathMode = pathMode
         self.drawingStroke = drawingStroke
         self.eraserDiameter = eraserDiameter
@@ -195,13 +199,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         case .pencil, .brush: "Draw a freehand path with one finger. Lift to finish the stroke."
         case .nodes: "Double-tap a segment to add a point. Tap a point to select it, or drag to move it."
         case .eraser: "Tap or drag across a vector shape or stroke to erase it."
+        case .knife: "Drag a straight cut across the selected vector object."
+        case .warp: "Drag a corner to warp the selected contour."
         case .select: "Tap to select. Press and hold, then drag to select multiple objects."
         }
         self.artboard = artboard
         self.selection = selection
         self.scope = scope
         self.selectingMultiple = selectingMultiple
-        self.samplingColor = samplingColor
         self.editingGradient = editingGradient
         self.gradientInteraction = gradientInteraction
         self.previewGradient = previewGradient
@@ -210,7 +215,6 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         self.canEdit = canEdit
         self.select = select
         self.selectArea = selectArea
-        self.sampled = sampled
         self.commitGesture = commitGesture
         if reset || changedMode { finishDrag() }
         if reset { applyZoom() }
@@ -260,9 +264,19 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         if case .erase(let width)? = drag {
             drawEraserSweep(width: width, in: context)
         }
+        if case .knife(let start)? = drag, let knifeEnd {
+            context.saveGState()
+            context.setStrokeColor(CurvaTheme.selectionGray.cgColor)
+            context.setLineWidth(1.5 / viewport.scale)
+            context.setLineDash(phase: 0, lengths: [5 / viewport.scale, 4 / viewport.scale])
+            context.move(to: start)
+            context.addLine(to: knifeEnd)
+            context.strokePath()
+            context.restoreGState()
+        }
         let pathHandles = nodeHandles(in: rows)
         pathHandles?.draw(in: context, scale: viewport.scale, selectedIndex: selectedNodeIndex)
-        for id in selection where pathMode != .pen && pathMode != .eraser && !pathMode.drawsFreehand && id != shapeHandles?.object.id && id != pathHandles?.object.id {
+        for id in selection where pathMode != .pen && pathMode != .eraser && pathMode != .warp && !pathMode.drawsFreehand && id != shapeHandles?.object.id && id != pathHandles?.object.id {
             if let bounds = selectionBounds(for: id, hierarchy: hierarchy, rows: rows) {
                 context.setStrokeColor(CurvaTheme.selectionGray.cgColor)
                 context.setLineWidth(1 / viewport.scale)
@@ -274,6 +288,12 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
         context.restoreGState()
         shapeHandles?.draw(in: context)
+        if pathMode == .warp {
+            let activePreview: PathWarp? = selection.first.flatMap { id in
+                previews[id] == nil ? nil : warpPreview
+            }
+            if let cage = activePreview ?? warpCage(in: rows)?.cage { drawWarp(cage, in: context) }
+        }
         if artboard.aids?.showRulers == true {
             CanvasRulers.draw(viewport: viewport, viewBounds: bounds, page: page, in: context)
         }
@@ -287,6 +307,36 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             context.stroke(marquee)
         }
         drawStrokeWidthPreview(on: artboard, in: context)
+    }
+
+    private func warpCage(in rows: [LayerRow]) -> (cage: PathWarp, object: CanvasObject)? {
+        guard pathMode == .warp, selection.count == 1, let id = selection.first,
+              let row = rows.first(where: { $0.id == id }), !row.hidden, !row.locked else { return nil }
+        if let savedWarp, savedWarp.object == row.object { return (savedWarp.cage, row.object) }
+        guard let cage = PathWarp(object: row.object) else { return nil }
+        return (cage, row.object)
+    }
+
+    private func drawWarp(_ cage: PathWarp, in context: CGContext) {
+        let corners = cage.documentCorners.map { viewport.viewPoint(at: $0) }
+        guard let first = corners.first else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(CurvaTheme.selectionGray.cgColor)
+        context.setLineWidth(1.5)
+        context.setLineDash(phase: 0, lengths: [5, 4])
+        context.move(to: first)
+        for corner in corners.dropFirst() { context.addLine(to: corner) }
+        context.closePath()
+        context.strokePath()
+        context.setLineDash(phase: 0, lengths: [])
+        let radius: CGFloat = 5
+        context.setFillColor(UIColor.white.cgColor)
+        for corner in corners {
+            let frame = CGRect(x: corner.x - radius, y: corner.y - radius, width: radius * 2, height: radius * 2)
+            context.fillEllipse(in: frame)
+            context.strokeEllipse(in: frame)
+        }
     }
 
     private func drawStrokeWidthPreview(on artboard: Artboard, in context: CGContext) {
@@ -331,7 +381,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private func shapeHandles(in rows: [LayerRow]) -> ShapeHandles? {
-        guard pathMode == .select, !samplingColor, !selectingMultiple,
+        guard pathMode == .select, !selectingMultiple,
               selection.count == 1, let id = selection.first, id != scope,
               let selected = rows.first(where: { $0.id == id }), !selected.hidden, !selected.locked,
               selected.object.kind != .group else { return nil }
@@ -386,7 +436,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private var gradientObject: CanvasObject? {
-        guard editingGradient, !selectingMultiple, !samplingColor,
+        guard editingGradient, !selectingMultiple,
               selection.count == 1, let id = selection.first, let artboard,
               let row = LayerHierarchy(artboard.objects).rows().first(where: { $0.id == id }),
               !row.hidden, !row.locked else { return nil }
@@ -526,7 +576,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func doubleTapCanvas(_ gesture: UITapGestureRecognizer) {
-        guard canEdit, !samplingColor, pendingGestureID == nil, drag == nil, navigationSample == nil,
+        guard canEdit, pendingGestureID == nil, drag == nil, navigationSample == nil,
               let artboard else { return }
         let location = gesture.location(in: self)
         switch pathMode {
@@ -539,7 +589,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             setNeedsDisplay()
         case .select:
             editGuide(at: location, on: artboard)
-        case .pen, .pencil, .brush, .eraser:
+        case .pen, .pencil, .brush, .eraser, .knife, .warp:
             break
         }
     }
@@ -592,7 +642,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
 
     @objc private func tapCanvas(_ gesture: UITapGestureRecognizer) {
         guard canEdit, pendingGestureID == nil else { return }
-        guard !pathMode.drawsFreehand else { return }
+        guard !pathMode.drawsFreehand, pathMode != .knife, pathMode != .warp else { return }
         let location = gesture.location(in: self)
         if pathMode == .eraser {
             guard let artboard, navigationSample == nil else { return }
@@ -617,11 +667,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                 return
             }
         }
-        if !samplingColor, guideHandles?.marker(at: location) != nil { return }
-        if samplingColor, let artboard {
-            let point = viewport.documentPoint(at: location)
-            if let color = SceneRenderer.sample(artboard, at: point, images: images) { sampled?(color) }
-        } else if shapeTarget(at: location) == nil && gradientTarget(at: location) == nil {
+        if guideHandles?.marker(at: location) != nil { return }
+        if shapeTarget(at: location) == nil && gradientTarget(at: location) == nil {
             select?(hitTestObject(at: location)?.id)
         }
     }
@@ -659,12 +706,22 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             let location = gesture.location(in: self)
             let start = singlePanStart ?? CGPoint(x: location.x - delta.x, y: location.y - delta.y)
             singlePanStart = nil
-            if samplingColor { return }
             if pathMode == .pen {
                 guard let artboard else { return }
                 let point = viewport.documentPoint(at: start)
                 guard CGRect(origin: .zero, size: artboardSize(artboard)).contains(point) else { return }
                 drag = .pen(point)
+            } else if pathMode == .knife {
+                guard selection.count == 1 else { return }
+                drag = .knife(viewport.documentPoint(at: start))
+                knifeEnd = viewport.documentPoint(at: location)
+                setNeedsDisplay()
+            } else if pathMode == .warp {
+                guard let artboard,
+                      let selected = warpCage(in: LayerHierarchy(artboard.objects).rows()),
+                      let corner = selected.cage.target(at: viewport.documentPoint(at: start), scale: viewport.scale)
+                else { return }
+                drag = .warp(selected.cage, corner, selected.object)
             } else if pathMode.drawsFreehand || pathMode == .eraser {
                 guard let artboard else { return }
                 let point = viewport.documentPoint(at: start)
@@ -710,6 +767,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                     if pathMode == .brush { object.layerName = "Brush Stroke" }
                     submit(.addPath(object, artboardID: artboard.id))
                 }
+            case .knife(let start):
+                if let artboard, let id = selection.first, let knifeEnd {
+                    submit(.cut(VectorKnife(start: start, end: knifeEnd), artboardID: artboard.id, objectID: id))
+                }
+            case .warp(_, _, let original):
+                if warpPreview != nil, let edited = previews[original.id], edited != original {
+                    submit(.warp(original: original, replacement: edited))
+                }
             case .erase(let width):
                 if let artboard, let first = freehandStroke.points.first {
                     let eraser = VectorEraser(centerline: freehandStroke.preview, firstPoint: first, diameter: width)
@@ -749,6 +814,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
 
     private func updateSingleDrag(_ gesture: UIPanGestureRecognizer, delta: CGPoint, final: Bool) {
         switch drag {
+        case .knife:
+            knifeEnd = viewport.documentPoint(at: gesture.location(in: self))
+            setNeedsDisplay()
         case .freehand, .erase:
             recordFreehand(at: gesture.location(in: self), final: final)
         default:
@@ -782,7 +850,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private var canHoldMarquee: Bool {
-        pathMode == .select && !selectingMultiple && !samplingColor
+        pathMode == .select && !selectingMultiple
     }
 
     private func recordFreehand(at location: CGPoint, final: Bool = false) {
@@ -815,6 +883,15 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             let move = CGPoint(x: delta.x / viewport.scale, y: delta.y / viewport.scale)
             if let edited = handles.moving(target, by: move) { previews = [edited.id: edited] }
             else { previews.removeAll() }
+        case .warp(let cage, let corner, let original):
+            let move = CGPoint(x: delta.x / viewport.scale, y: delta.y / viewport.scale)
+            if hypot(move.x, move.y) < 0.000001 {
+                warpPreview = nil
+                previews.removeValue(forKey: original.id)
+            } else if let changed = cage.moving(corner, by: move), let object = changed.object() {
+                warpPreview = changed
+                previews = [object.id: object]
+            }
         case .objects(let original, _):
             let rawMove = CGPoint(x: delta.x / viewport.scale, y: delta.y / viewport.scale)
             let snapped = snapping?.placement(for: rawMove, atScale: viewport.scale, retaining: snapResult)
@@ -855,7 +932,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         case .marquee(let start):
             marquee = CGRect(x: min(start.x, start.x + delta.x), y: min(start.y, start.y + delta.y),
                              width: abs(delta.x), height: abs(delta.y))
-        case .freehand, .erase, nil:
+        case .freehand, .erase, .knife, nil:
             return
         }
         setNeedsDisplay()
@@ -864,9 +941,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private func finishDrag() {
         if case .gradient? = drag { gradientInteraction?(false) }
         drag = nil
+        knifeEnd = nil
         penPreview = nil
         freehandStroke = PencilStroke()
         if pendingGestureID == nil {
+            warpPreview = nil
             previews.removeAll()
             previewAids = nil
         }
@@ -878,7 +957,12 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
 
     private func clearCommittedPreview() {
         guard pendingGestureID != nil, let artboard else { return }
-        if let previewAids {
+        if let cage = warpPreview {
+            // Keep the frame and contour together until the canvas has the saved object.
+            guard let object = previews.values.first, artboard.objects.contains(object) else { return }
+            if pathMode == .warp, selection.contains(object.id) { savedWarp = (object, cage) }
+            warpPreview = nil
+        } else if let previewAids {
             guard artboard.aids == previewAids else { return }
         } else {
             let committed = artboard.objects.filter { previews[$0.id] != nil }
@@ -934,7 +1018,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
         if gestureRecognizer === resizeGesture {
             guard canEdit, pendingGestureID == nil, navigationSample == nil, pathMode == .select,
-                  !samplingColor, !selectingMultiple, selection.count == 1 else { return false }
+                  !selectingMultiple, selection.count == 1 else { return false }
             if drag == nil || resizeGesture.hasHandle { return true }
             if case .marquee? = drag { return true }
             return false
@@ -945,14 +1029,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             singlePanStart = point
         }
         guard gestureRecognizer === doubleTap else { return true }
-        guard canEdit, !samplingColor, pendingGestureID == nil else { return false }
+        guard canEdit, pendingGestureID == nil else { return false }
         let location = touch.location(in: self)
         switch pathMode {
         case .select:
             return guideHandles?.target(at: location) != nil
         case .nodes:
             return artboard.flatMap { insertionHandles(at: location, artboard: $0) } != nil
-        case .pen, .pencil, .brush, .eraser:
+        case .pen, .pencil, .brush, .eraser, .knife, .warp:
             return false
         }
     }
@@ -978,5 +1062,41 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let thisEdits = gestureRecognizer === singlePan || gestureRecognizer === holdMarquee
         let otherEdits = otherGestureRecognizer === singlePan || otherGestureRecognizer === holdMarquee
         return (thisNavigates && (otherNavigates || otherEdits)) || (otherNavigates && thisEdits)
+    }
+}
+
+extension CanvasSurface {
+    static func checkWarpPreviewHandoff() -> ProbeResult {
+        let name = "Warp preview during save"
+        let original = CanvasObject(kind: .rectangle, x: 30, y: 30, width: 100, height: 100)
+        guard let initial = PathWarp(object: original),
+              let moved = initial.moving(1, by: CGPoint(x: 30, y: 15)),
+              let replacement = moved.object() else {
+            return ProbeResult(name, false, "Could not create the warped preview.")
+        }
+
+        let canvas = CanvasSurface()
+        var board = Artboard(id: UUID(), width: 300, height: 300, objects: [original])
+        canvas.artboard = board
+        canvas.pathMode = .warp
+        canvas.selection = [original.id]
+        canvas.warpPreview = moved
+        canvas.previews = [replacement.id: replacement]
+        canvas.pendingGestureID = UUID()
+
+        canvas.finishDrag()
+        canvas.clearCommittedPreview()
+        let held = canvas.warpPreview?.documentCorners == moved.documentCorners
+            && canvas.previews[replacement.id] == replacement
+            && canvas.pendingGestureID != nil
+
+        board.objects = [replacement]
+        canvas.artboard = board
+        canvas.clearCommittedPreview()
+        let promoted = canvas.savedWarp?.cage.documentCorners == moved.documentCorners
+            && canvas.savedWarp?.object == replacement
+            && canvas.warpPreview == nil && canvas.previews.isEmpty && canvas.pendingGestureID == nil
+        return ProbeResult(name, held && promoted,
+                           "Kept both previews while the original was displayed: \(held). Adopted the saved frame and contour together: \(promoted).")
     }
 }
