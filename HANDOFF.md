@@ -2,9 +2,11 @@
 
 ## Старт
 
-Продолжаем Curva, векторный редактор для iPad. Репозиторий проекта: https://github.com/djPtrvch/Curva-App. Исходная ссылка `djPtrvch/Graphic-App` ведёт туда же. Для кода возьми `CURVA_STAGE_04_BUILD_21_HANDOFF.zip` или исходную сборку `CURVA_STAGE_04_BUILD_21.zip`. В обоих архивах App Playground называется `Curva.swiftpm`. Открывай, запускай и тестируй его в Swift Playgrounds на iPad. Mac, Xcode и симулятор в этом процессе не используются.
+Продолжаем Curva, векторный редактор для iPad. Репозиторий проекта: https://github.com/djPtrvch/Curva-App. Исходная ссылка `djPtrvch/Graphic-App` ведёт туда же. Скачай исходники и документацию из [CURVA_STAGE_04_BUILD_21_HANDOFF.zip](./CURVA_STAGE_04_BUILD_21_HANDOFF.zip) в этой ветке. App Playground внутри архива называется `Curva.swiftpm`. Открывай, запускай и тестируй его в Swift Playgrounds на iPad. Mac, Xcode и симулятор в этом процессе не используются.
 
 Перед правками прочитай `AGENTS.md`, `SPECIFICATION.md` (§§ 18 и 37), `ROADMAP.md`, `PROJECT_STATUS.md`, `UI_GUIDELINES.md` и проектные скиллы `curva-ui-design` и `curva-build-fixes`. Источник номеров этапов — § 37 исходного ТЗ. `GRAPHIC_APP_PLAN.md` содержит технический план со своей исторической нумерацией. Один чат ведём для одного этапа. Перед переходом обновляем статус и этот handoff.
+
+Публикуй архив сборки и файлы для передачи работы в репозитории. В чате давай ссылки на GitHub, чтобы следующий чат мог открыть материалы по ссылке.
 
 ## Подтверждённое состояние
 
