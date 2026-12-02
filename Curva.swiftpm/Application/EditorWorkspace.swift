@@ -1,0 +1,902 @@
+import Foundation
+import SwiftUI
+
+enum CanvasEdit {
+    case add(ShapeKind)
+    case replace(CanvasObject)
+    case duplicate
+    case delete
+    case deleteLayers(Set<UUID>)
+    case moveLayer(Int)
+    case group(Set<UUID>)
+    case canvasAids(ArtboardAids)
+    case align(Set<UUID>, CanvasAlignment, AlignmentReference, UUID?)
+    case move(UUID, LayerPlacement)
+    case layerVisibility(UUID)
+    case layerLock(UUID)
+    case renameLayer(UUID, String)
+    case revealAll
+    case unlockAll
+    case ungroup
+    case flip(horizontal: Bool)
+    case toggleLock
+    case toggleHidden
+}
+
+struct EditorWorkspace<BackButton: View, Header: View>: View {
+    let artboard: Artboard
+    let selection: UUID?
+    let images: [UUID: CGImage]
+    let zoom: CanvasZoom
+    let busy: Bool
+    let showSavedFeedback: Bool
+    let backButton: BackButton
+    let header: Header
+    let select: (UUID?) -> Void
+    let edit: (CanvasEdit) -> Void
+    let preview: (CanvasObject) -> Void
+    let interaction: (InspectorInteraction, Bool) -> Void
+    @Binding var pathMode: PathEditMode
+    @Binding var penDraft: PenDraft
+    let commitGesture: CanvasGestureHandler
+    private enum Panel: String { case layers = "Layers", inspector = "Inspector" }
+    @State private var panel: Panel?
+    @State private var collapsedGroups: Set<UUID> = []
+    @State private var selectingMultiple = false
+    @State private var samplingColor = false
+    @State private var editingGradient = false
+    @State private var selectedNodeIndex: Int?
+    @State private var showingBrushProfiles = false
+    @State private var adjustingStrokeWidth = false
+    @State private var eraserDiameter = 120.0
+    @State private var brushStroke = ShapeStroke(color: .graphite, width: 24, profile: .tapered)
+    @State private var pencilStyle = ShapeStroke(color: .blue, width: 8)
+    @State private var marked: Set<UUID> = []
+    @State private var groupScope: UUID?
+    @State private var alignmentReference = AlignmentReference.selection
+    @State private var keyObject: UUID?
+
+    private var hierarchy: LayerHierarchy { LayerHierarchy(artboard.objects) }
+
+    private var selected: CanvasObject? {
+        guard selection != groupScope else { return nil }
+        return selection.flatMap { hierarchy.byID[$0] }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                let panelStartsAtTop = geometry.size.width >= 960
+                let panelWidth = min(264, geometry.size.width * 0.72)
+                HStack(spacing: 0) {
+                    toolRail
+                    VStack(spacing: 0) {
+                        header
+                        canvasArea
+                            .overlay(alignment: .trailing) {
+                                if !panelStartsAtTop, let panel {
+                                    detailPanel(panel).frame(width: panelWidth)
+                                }
+                            }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .trailing) {
+                        if panelStartsAtTop, let panel {
+                            detailPanel(panel).frame(width: panelWidth)
+                        }
+                    }
+                }
+            }
+            Divider()
+            footer
+        }
+        .onChange(of: artboard.id) { _, _ in
+            setPathMode(.select)
+        }
+        .onChange(of: artboard.objects.map(\.id)) { _, ids in
+            marked.formIntersection(ids)
+            if let groupScope, !ids.contains(groupScope) { self.groupScope = nil }
+        }
+        .onChange(of: selection) { _, id in
+            selectedNodeIndex = nil
+            samplingColor = false
+            if selected?.style?.fill.gradientFill != true { editingGradient = false }
+            if !selectingMultiple, let id, id != groupScope, let layer = hierarchy.byID[id] {
+                groupScope = layer.parentID
+            }
+        }
+        .onChange(of: selected?.vectorPath?.nodeCount) { _, _ in
+            selectedNodeIndex = nil
+        }
+        .onChange(of: selected?.parentID) { _, id in
+            if !selectingMultiple, selected != nil { groupScope = id }
+        }
+    }
+
+    private var toolRail: some View {
+        VStack(spacing: 0) {
+            backButton.frame(maxWidth: .infinity, minHeight: 50)
+            tools
+        }
+        .frame(width: 62)
+        .frame(maxHeight: .infinity)
+        .background {
+            Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top)
+        }
+    }
+
+    private var canvasArea: some View {
+        EditorCanvas(
+            artboard: artboard, selection: highlighted,
+            scope: groupScope, selectingMultiple: selectingMultiple,
+            samplingColor: samplingColor, editingGradient: editingGradient,
+            gradientInteraction: { interaction(.gradientHandle, $0) }, previewGradient: preview,
+            images: images, zoom: zoom, canEdit: !busy,
+            select: tapObject, selectArea: selectMarquee, sampled: applySample,
+            pathMode: pathMode, drawingStroke: pathMode == .brush ? brushStroke : pencilStyle,
+            eraserDiameter: eraserDiameter, showStrokeWidthPreview: adjustingStrokeWidth, penNodes: penDraft.nodes,
+            appendPenNode: { penDraft.append($0) }, closePen: { finishPen(closed: true) },
+            selectedNodeIndex: selectedNodeIndex, pickNode: { selectedNodeIndex = $0 },
+            commitGesture: commitGesture
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            Group {
+                if pathMode == .pen { penCommands }
+                else if pathMode == .brush { floatingCommands { DrawingStrokeControls(stroke: $brushStroke, adjusting: $adjustingStrokeWidth) } }
+                else if pathMode == .pencil { floatingCommands { DrawingStrokeControls(stroke: $pencilStyle, adjusting: $adjustingStrokeWidth) } }
+                else if pathMode == .eraser {
+                    floatingCommands {
+                        StrokeWidthSlider(width: $eraserDiameter, adjusting: $adjustingStrokeWidth, title: "Eraser Diameter")
+                    }
+                }
+                else if pathMode == .nodes { nodeCommands }
+                else if pathMode == .select { selectionMenu }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 18)
+        }
+        .overlay(alignment: .top) {
+            if showSavedFeedback {
+                Label("Saved", systemImage: "checkmark")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 10)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var tools: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple && !samplingColor && !editingGradient) {
+                    editingGradient = false
+                    samplingColor = false
+                    if selectingMultiple { toggleMultipleSelection() }
+                    setPathMode(.select)
+                }
+                toolButton("Select Multiple", caption: "Multi", symbol: "checkmark.circle", active: selectingMultiple) {
+                    editingGradient = false
+                    samplingColor = false
+                    if !selectingMultiple { toggleMultipleSelection() }
+                    setPathMode(.select)
+                }
+                Divider().padding(.horizontal, 9).padding(.vertical, 2)
+                toolButton("Pen", caption: "Pen", active: pathMode == .pen, icon: {
+                    PenNibIcon()
+                }) {
+                    setPathMode(pathMode == .pen ? .select : .pen)
+                }
+                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+                toolButton("Pencil", caption: "Pencil", symbol: EditorSymbols.pencil, active: pathMode == .pencil) {
+                    setPathMode(pathMode == .pencil ? .select : .pencil)
+                }
+                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+                toolButton("Vector Brush", caption: "Brush", symbol: EditorSymbols.brush, active: pathMode == .brush) {
+                    setPathMode(pathMode == .brush ? .select : .brush)
+                }
+                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+                if pathMode == .brush { brushProfileMenu }
+                toolButton("Vector Eraser", caption: "Eraser", symbol: EditorSymbols.eraser, active: pathMode == .eraser) {
+                    setPathMode(pathMode == .eraser ? .select : .eraser)
+                }
+                toolButton("Node Tool", caption: "Nodes", symbol: EditorSymbols.nodes, active: pathMode == .nodes) {
+                    setPathMode(pathMode == .nodes ? .select : .nodes)
+                }
+                Divider().padding(.horizontal, 9).padding(.vertical, 2)
+                Menu {
+                    ForEach(ShapeKind.allCases.filter { $0 != .image && $0 != .text && $0 != .group && $0 != .path }) { shape in
+                        Button(shape.rawValue, systemImage: shape.symbol) { insert(shape) }
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "square.on.circle").font(.system(size: 18, weight: .medium))
+                        Text("Shapes").font(.caption2)
+                    }
+                    .frame(width: 52, height: 46)
+                }
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Shapes")
+                .disabled(busy || hierarchy.isLocked(artboard.insertionParent(for: selection)))
+                Divider().padding(.horizontal, 9).padding(.vertical, 2)
+                toolButton("Add Text", caption: "Text", symbol: "textformat", active: false) { insert(.text) }
+                    .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+                Divider().padding(.horizontal, 9).padding(.vertical, 2)
+                toolButton("Eyedropper", caption: "Sample", symbol: "eyedropper", active: samplingColor) {
+                    editingGradient = false
+                    setPathMode(.select)
+                    samplingColor.toggle()
+                }
+                .disabled(selectingMultiple || selected == nil || selected?.kind == .image || selected?.kind == .group
+                          || hierarchy.isLocked(selection))
+                toolButton("Gradient", caption: "Gradient", symbol: "circle.lefthalf.filled", active: editingGradient) {
+                    guard var object = selected else { return }
+                    samplingColor = false
+                    setPathMode(.select)
+                    editingGradient.toggle()
+                    if editingGradient, object.style?.fill.gradientFill != true {
+                        var style = object.style ?? .fallback(for: object)
+                        style.fill = .linear
+                        if style.gradient.stops == nil {
+                            style.gradient.customFirst = style.customFill ?? object.color.rgba
+                        }
+                        object.style = style
+                        preview(object)
+                    }
+                }
+                .disabled(selectingMultiple || selected == nil || selected?.raster != nil || selected?.text != nil
+                          || selected?.kind == .group || selected?.isOpenPath == true || hierarchy.isLocked(selection))
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .tint(.white)
+    }
+
+    private var brushProfileMenu: some View {
+        let profile = brushStroke.profile ?? .uniform
+        return Button {
+            showingBrushProfiles.toggle()
+        } label: {
+            BrushProfileThumbnail(profile: profile)
+                .frame(width: 42, height: 34)
+                .frame(width: 52, height: 46)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Brush Type")
+        .accessibilityValue(Text(profile.rawValue))
+        .help("Brush Type")
+        .disabled(busy)
+        .popover(isPresented: $showingBrushProfiles) {
+            BrushProfilePicker(selected: profile) { selected in
+                brushStroke.profile = selected
+                showingBrushProfiles = false
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func toolButton(
+        _ title: String, caption: String, symbol: String, active: Bool, action: @escaping () -> Void
+    ) -> some View {
+        toolButton(title, caption: caption, active: active, icon: {
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+        }, action: action)
+    }
+
+    private func toolButton<Icon: View>(
+        _ title: String, caption: String, active: Bool, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                icon()
+                Text(caption).font(.caption2)
+            }
+            .foregroundStyle(.primary)
+            .frame(width: 52, height: 46)
+            .background(active ? Color.white.opacity(0.15) : .clear,
+                        in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .disabled(busy)
+    }
+
+    private func insert(_ kind: ShapeKind) {
+        setPathMode(.select)
+        editingGradient = false
+        samplingColor = false
+        if selectingMultiple { toggleMultipleSelection() }
+        edit(.add(kind))
+    }
+
+    private func setPathMode(_ mode: PathEditMode) {
+        if pathMode != mode {
+            penDraft = PenDraft()
+            selectedNodeIndex = nil
+            showingBrushProfiles = false
+            adjustingStrokeWidth = false
+        }
+        pathMode = mode
+        guard mode != .select else { return }
+        if selectingMultiple { toggleMultipleSelection() }
+        samplingColor = false
+        editingGradient = false
+    }
+
+    private var penCommands: some View {
+        floatingCommands {
+            commandButton("Remove Point", symbol: EditorSymbols.removeDraftPoint) { penDraft.undo() }
+                .disabled(penDraft.nodes.isEmpty)
+            commandButton("Finish Open Path", symbol: EditorSymbols.finishPath) { finishPen(closed: false) }
+                .disabled(penDraft.nodes.count < 2)
+            commandButton("Close Path", symbol: EditorSymbols.closePath) { finishPen(closed: true) }
+                .disabled(penDraft.nodes.count < 3)
+        }
+    }
+
+    private func finishPen(closed: Bool) {
+        guard !busy, let object = VectorPath.object(nodes: penDraft.nodes, closed: closed) else { return }
+        commitGesture(.addPath(object, artboardID: artboard.id)) { saved in
+            if saved { setPathMode(.select) }
+        }
+    }
+
+    @ViewBuilder
+    private var nodeCommands: some View {
+        if let object = selected,
+           let row = hierarchy.rows().first(where: { $0.id == object.id }), !row.hidden, !row.locked {
+            if let path = object.vectorPath {
+                if let index = selectedNodeIndex, let location = path.nodeLocation(index) {
+                    let handles = PathHandles(object: object, path: path)
+                    floatingCommands {
+                        commandButton("Delete Point", symbol: EditorSymbols.deletePoint) {
+                            commitNodeEdit(handles.deleting(index: index))
+                        }
+                        .disabled(!path.canDeleteNode(index))
+                        let isSmooth = path.contours[location.contour][location.index].smooth == true
+                        let action = isSmooth ? "Make Corner" : "Make Smooth"
+                        Button {
+                            commitNodeEdit(handles.settingSmooth(!isSmooth, index: index))
+                        } label: {
+                            if isSmooth { commandIcon(EditorSymbols.nodes) }
+                            else { commandIcon { CornerPointIcon() } }
+                        }
+                        .accessibilityLabel(action)
+                        .accessibilityValue(isSmooth ? Text("Smooth") : Text("Corner"))
+                        .help(action)
+                    }
+                }
+            } else if let converted = object.convertedToPath() {
+                floatingCommands {
+                    commandButton("Convert to Path", symbol: EditorSymbols.convertToPath) { edit(.replace(converted)) }
+                }
+            }
+        }
+    }
+
+    private func floatingCommands<Commands: View>(@ViewBuilder _ commands: () -> Commands) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(content: commands).fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal) {
+                HStack(content: commands).fixedSize(horizontal: true, vertical: false)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .buttonStyle(.plain)
+        .tint(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.25))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+        .disabled(busy)
+    }
+
+    private func commitNodeEdit(_ object: CanvasObject?) {
+        guard !busy, let object else { return }
+        commitGesture(.transform(object)) { _ in }
+    }
+
+    private func applySample(_ color: RGBA) {
+        guard var object = selected, object.kind != .image, object.kind != .group else { return }
+        var style = object.style ?? .fallback(for: object)
+        if object.isOpenPath { style.stroke.customColor = color }
+        else {
+            style.fill = .solid
+            style.customFill = color
+        }
+        object.style = style
+        samplingColor = false
+        edit(.replace(object))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if groupScope != nil {
+                commandButton("Exit Group", symbol: "arrow.up.left", action: leaveGroup)
+            }
+            Text("\(artboard.displayName) · \(artboard.width) × \(artboard.height) px")
+                .lineLimit(1)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .layoutPriority(-1)
+            Spacer(minLength: 0)
+            panelButton(.layers, symbol: "square.3.layers.3d")
+            panelButton(.inspector, symbol: "slider.horizontal.3")
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 49)
+        .tint(.white)
+        .background(.bar)
+    }
+
+    private func panelButton(_ tab: Panel, symbol: String) -> some View {
+        Button {
+            panel = panel == tab ? nil : tab
+        } label: {
+            commandIcon(symbol)
+                .background(panel == tab ? Color.white.opacity(0.15) : .clear,
+                            in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.rawValue)
+        .help(tab.rawValue)
+        .accessibilityAddTraits(panel == tab ? .isSelected : [])
+    }
+
+    private func detailPanel(_ tab: Panel) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(tab.rawValue, systemImage: tab == .layers ? "square.3.layers.3d" : "slider.horizontal.3")
+                    .font(.headline)
+                Spacer()
+                if tab == .layers && artboard.objects.contains(where: { $0.hidden || $0.locked }) {
+                    Menu("Layer Options", systemImage: "ellipsis") {
+                        if artboard.objects.contains(where: \.hidden) {
+                            Button("Show All Objects") { edit(.revealAll) }
+                        }
+                        if artboard.objects.contains(where: \.locked) {
+                            Button("Unlock All Objects") { edit(.unlockAll) }
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(busy)
+                }
+                Button("Close Panel", systemImage: "xmark") {
+                    panel = nil
+                }
+                .labelStyle(.iconOnly)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            Divider()
+            switch tab {
+            case .layers:
+                LayerBrowser(artboard: artboard, images: images, highlighted: highlighted, collapsed: $collapsedGroups,
+                             busy: busy, select: selectLayer, edit: edit)
+            case .inspector:
+                inspector
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .background {
+            Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top)
+        }
+    }
+
+    private func selectLayer(_ object: CanvasObject) {
+        if selectingMultiple {
+            guard let row = hierarchy.rows().first(where: { $0.id == object.id }), !row.hidden, !row.locked else { return }
+            if groupScope != object.parentID {
+                groupScope = object.parentID
+                marked.removeAll()
+            }
+            tapObject(object.id)
+        } else {
+            groupScope = object.parentID
+            select(object.id)
+        }
+    }
+
+    private var highlighted: Set<UUID> {
+        if selectingMultiple { return marked }
+        return selected.map { Set([$0.id]) } ?? []
+    }
+
+    private func toggleMultipleSelection() {
+        if selectingMultiple {
+            selectingMultiple = false
+            let single = marked.count == 1 ? marked.first : nil
+            select(single ?? groupScope)
+            marked.removeAll()
+        } else {
+            marked = highlighted
+            selectingMultiple = true
+        }
+    }
+
+    private func selectMarquee(_ ids: Set<UUID>) {
+        if selectingMultiple || ids.count > 1 {
+            selectingMultiple = true
+            marked = ids
+        } else {
+            tapObject(ids.first)
+        }
+    }
+
+    private func tapObject(_ id: UUID?) {
+        if selectingMultiple {
+            guard let id else {
+                marked.removeAll()
+                return
+            }
+            if !marked.insert(id).inserted { marked.remove(id) }
+        } else {
+            select(id ?? groupScope)
+        }
+    }
+
+    private func leaveGroup() {
+        guard let groupScope else { return }
+        selectingMultiple = false
+        marked.removeAll()
+        self.groupScope = hierarchy.byID[groupScope]?.parentID
+        select(groupScope)
+    }
+
+    @ViewBuilder
+    private var selectionMenu: some View {
+        if selectingMultiple || selected != nil {
+            floatingCommands { selectionCommands }
+        }
+    }
+
+    private var selectionCommands: some View {
+        HStack(spacing: 4) {
+            if samplingColor {
+                Label("Tap a color on the canvas", systemImage: "eyedropper")
+                    .font(.subheadline)
+                commandButton("Cancel", symbol: EditorSymbols.cancel) { samplingColor = false }
+            } else if editingGradient {
+                commandButton("Done", symbol: EditorSymbols.finishPath) { editingGradient = false }
+            } else if selectingMultiple {
+                multiSelectionCommands
+            } else if let selected {
+                objectCommands(selected)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var multiSelectionCommands: some View {
+        HStack(spacing: 4) {
+            Text("\(marked.count) selected")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+            groupingButton("Group", grouped: true) {
+                let ids = marked
+                edit(.group(ids))
+                selectingMultiple = false
+                marked.removeAll()
+            }
+            .disabled(busy || marked.count < 2)
+            commandButton("Clear Selection", symbol: EditorSymbols.clearSelection) { marked.removeAll() }
+                .disabled(marked.isEmpty)
+            commandDivider
+            commandButton("Delete Selected Layers", symbol: EditorSymbols.delete) {
+                edit(.deleteLayers(marked))
+            }
+            .disabled(busy || hierarchy.deletionSet(for: marked) == nil)
+        }
+    }
+
+    private func groupingButton(_ title: String, grouped: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            commandIcon { GroupingIcon(grouped: grouped) }
+        }
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private func commandButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            commandIcon(symbol)
+        }
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private func commandIcon(_ symbol: String) -> some View {
+        commandIcon {
+            Image(systemName: symbol).font(.system(size: EditorSymbols.toolbarIconSize))
+        }
+    }
+
+    private func commandIcon<Icon: View>(@ViewBuilder _ icon: () -> Icon) -> some View {
+        icon()
+            .foregroundStyle(.primary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var inspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if selectingMultiple, !marked.isEmpty {
+                    InspectorHeading(title: "\(marked.count) selected", symbol: "square.dashed", main: true)
+                    transformHeading(marked)
+                    let members = artboard.objects.filter { marked.contains($0.id) }
+                    boundsReadout(members.flatMap { artboard.movableObjects(for: $0.id) ?? [] })
+                } else if let selected {
+                    selectedInspector(selected)
+                } else {
+                    Text("Select an object to see its properties.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.footnote)
+            .disclosureGroupStyle(InspectorDisclosureStyle())
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder
+    private func selectedInspector(_ selected: CanvasObject) -> some View {
+        let hierarchy = LayerHierarchy(artboard.objects)
+        let editingLocked = hierarchy.isLocked(selected.id)
+        transformHeading([selected.id])
+        if selected.kind == .group {
+            let ids = hierarchy.descendants(of: selected.id)
+            boundsReadout(artboard.objects.filter { ids.contains($0.id) && $0.kind != .group })
+            appearanceInspector(selected, locked: editingLocked)
+        } else {
+            flipCommands(disabled: busy || editingLocked)
+            TransformFields(object: selected, interaction: { interaction(.transform, $0) }, preview: preview)
+                .id(selected.id)
+                .disabled(busy || editingLocked)
+            if selected.canRoundCorners || selected.kind == .polygon {
+                ShapeGeometryFields(object: selected, interaction: { interaction(.shapeGeometry, $0) }, preview: preview)
+                    .id(selected.id)
+                    .disabled(busy || editingLocked)
+            }
+            Divider()
+            if let settings = selected.text {
+                TextInspector(settings: settings, interaction: { interaction(.text, $0) }) { updated in
+                    var layer = selected
+                    layer.text = updated
+                    preview(layer)
+                }
+                .id(selected.id)
+                .disabled(busy || editingLocked)
+                Divider()
+            }
+            if selected.raster != nil {
+                RasterCropFields(
+                    object: selected,
+                    interaction: { interaction(.crop, $0) }, preview: preview
+                )
+                    .id(selected.id)
+                    .disabled(busy || editingLocked)
+            }
+            appearanceInspector(selected, locked: editingLocked)
+        }
+    }
+
+    private func appearanceInspector(_ selected: CanvasObject, locked: Bool) -> some View {
+        StyleInspector(
+            object: selected,
+            interaction: interaction, preview: preview
+        )
+        .id(selected.id)
+        .disabled(busy || locked)
+    }
+
+    private func transformHeading(_ ids: Set<UUID>) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            InspectorHeading(title: "Transform", symbol: "arrow.up.left.and.arrow.down.right", main: true)
+            InspectorHeading(title: "Align", symbol: EditorSymbols.alignment(.left))
+            InspectorIconGrid {
+                alignmentButton(.left, ids: ids)
+                alignmentButton(.centerX, ids: ids)
+                alignmentButton(.right, ids: ids)
+                if ids.count >= 3 && alignmentReference != .key {
+                    alignmentButton(.distributeX, ids: ids)
+                } else {
+                    Color.clear.frame(height: 44).accessibilityHidden(true)
+                }
+                alignmentButton(.top, ids: ids)
+                alignmentButton(.centerY, ids: ids)
+                alignmentButton(.bottom, ids: ids)
+                if ids.count >= 3 && alignmentReference != .key { alignmentButton(.distributeY, ids: ids) }
+            }
+            if ids.count > 1 {
+                LabeledContent("Align To") {
+                    Picker("Align To", selection: $alignmentReference) {
+                        ForEach(AlignmentReference.allCases) { target in Text(target.rawValue).tag(target) }
+                    }
+                    .labelsHidden()
+                }
+                if alignmentReference == .key {
+                    LabeledContent("Key Object") {
+                        Picker("Key Object", selection: $keyObject) {
+                            Text("Choose").tag(nil as UUID?)
+                            ForEach(artboard.objects.filter { ids.contains($0.id) }) { item in
+                                Text(item.displayName).tag(Optional(item.id))
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                }
+            }
+        }
+        .onChange(of: ids) { _, ids in
+            if let keyObject, !ids.contains(keyObject) { self.keyObject = nil }
+        }
+    }
+
+    private func flipCommands(disabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            InspectorHeading(title: "Flip", symbol: EditorSymbols.flipHorizontal)
+            InspectorIconGrid {
+                InspectorIconButton(title: "Flip Horizontally", symbol: EditorSymbols.flipHorizontal) {
+                    edit(.flip(horizontal: true))
+                }
+                InspectorIconButton(title: "Flip Vertically", symbol: EditorSymbols.flipVertical) {
+                    edit(.flip(horizontal: false))
+                }
+            }
+        }
+        .disabled(disabled)
+    }
+
+    private func alignmentButton(_ action: CanvasAlignment, ids: Set<UUID>) -> some View {
+        InspectorIconButton(title: action.rawValue, symbol: EditorSymbols.alignment(action)) {
+            edit(.align(ids, action, ids.count == 1 ? .artboard : alignmentReference, keyObject))
+        }
+        .disabled(busy || (ids.count > 1 && alignmentReference == .key && keyObject == nil)
+                  || ids.contains { artboard.movableObjects(for: $0)?.isEmpty != false })
+    }
+
+    @ViewBuilder
+    private func boundsReadout(_ members: [CanvasObject]) -> some View {
+        let bounds = CanvasSnap.bounds(of: members)
+        if !bounds.isNull {
+            LabeledContent("X", value: formatBoundsValue(bounds.minX))
+            LabeledContent("Y", value: formatBoundsValue(bounds.minY))
+            LabeledContent("Width", value: formatBoundsValue(bounds.width))
+            LabeledContent("Height", value: formatBoundsValue(bounds.height))
+        }
+    }
+
+    private func formatBoundsValue(_ value: CGFloat) -> String {
+        let format = FloatingPointFormatStyle<Double>().precision(.fractionLength(0...1))
+        return Double(value).formatted(format)
+    }
+
+    private func objectCommands(_ selected: CanvasObject) -> some View {
+        let hierarchy = LayerHierarchy(artboard.objects)
+        let ancestorLocked = hierarchy.isLocked(selected.parentID)
+        let editingLocked = ancestorLocked || selected.locked
+        let siblings = hierarchy.directChildren(of: selected.parentID)
+        return HStack(spacing: 4) {
+            groupCommands(selected, locked: editingLocked)
+            commandButton("Duplicate", symbol: "plus.square.on.square") { edit(.duplicate) }
+                .disabled(editingLocked)
+            commandDivider
+            commandButton(selected.hidden ? "Show" : "Hide",
+                          symbol: selected.hidden ? EditorSymbols.show : EditorSymbols.hide) { edit(.toggleHidden) }
+                .disabled(ancestorLocked)
+            commandButton(selected.locked ? "Unlock" : "Lock",
+                          symbol: selected.locked ? EditorSymbols.unlock : EditorSymbols.lock) { edit(.toggleLock) }
+                .disabled(ancestorLocked)
+            commandDivider
+            commandButton("Send Backward", symbol: EditorSymbols.sendBackward) { edit(.moveLayer(-1)) }
+                .disabled(editingLocked || siblings.first?.id == selected.id)
+            commandButton("Bring Forward", symbol: EditorSymbols.bringForward) { edit(.moveLayer(1)) }
+                .disabled(editingLocked || siblings.last?.id == selected.id)
+            commandDivider
+            commandButton("Delete", symbol: EditorSymbols.delete) { edit(.delete) }
+                .disabled(hierarchy.deletionSet(for: [selected.id]) == nil)
+        }
+        .disabled(busy)
+    }
+
+    @ViewBuilder
+    private func groupCommands(_ selected: CanvasObject, locked: Bool) -> some View {
+        if selected.kind == .group {
+            commandButton("Edit Group", symbol: "folder") {
+                groupScope = selected.id
+                select(selected.id)
+            }
+            .disabled(selected.hidden || locked)
+            groupingButton("Ungroup", grouped: false) { edit(.ungroup) }
+                .disabled(locked)
+        }
+    }
+
+    private var commandDivider: some View {
+        Divider().frame(height: 20).accessibilityHidden(true)
+    }
+}
+
+private struct TransformFields: View {
+    let object: CanvasObject
+    let interaction: (Bool) -> Void
+    let preview: (CanvasObject) -> Void
+    @State private var buffer: [String]
+    @State private var originalSize: [Double]
+    @State private var scrubbing = false
+    @FocusState private var fieldFocus: Int?
+
+    init(object: CanvasObject, interaction: @escaping (Bool) -> Void, preview: @escaping (CanvasObject) -> Void) {
+        self.object = object
+        self.interaction = interaction
+        self.preview = preview
+        _buffer = State(initialValue: Self.format(object))
+        _originalSize = State(initialValue: [object.widthAtCreation ?? object.width,
+                                            object.heightAtCreation ?? object.height])
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            field("X", index: 0)
+            field("Y", index: 1)
+            field("Width", index: 2)
+            field("Height", index: 3)
+            field("Angle", index: 4)
+        }
+        .onChange(of: buffer) { _, _ in
+            if let editedObject, editedObject != object { preview(editedObject) }
+        }
+        .onChange(of: Self.values(object)) { _, values in
+            let displayed = buffer.map(InspectorNumber.parse)
+            if displayed != values.map(Optional<Double>.some) {
+                buffer = values.map { String($0) }
+            }
+        }
+        .onChange(of: fieldFocus != nil || scrubbing) { _, active in interaction(active) }
+        .onDisappear { interaction(false) }
+    }
+
+    private func field(_ title: String, index: Int) -> some View {
+        let adjustsSize = index == 2 || index == 3
+        let limits: ClosedRange<Double> = adjustsSize ? 1...1_000_000 : -1_000_000...1_000_000
+        return InspectorFieldRow(title: title) {
+            InspectorNumericField(title: title, text: $buffer[index], focus: $fieldFocus,
+                                  key: index, range: limits,
+                                  defaultValue: adjustsSize ? originalSize[index - 2] : 0) { scrubbing = $0 }
+        }
+    }
+
+    private var editedObject: CanvasObject? {
+        let numbers = buffer.compactMap(InspectorNumber.parse)
+        guard numbers.count == buffer.count else { return nil }
+        var edited = object
+        edited.x = numbers[0]
+        edited.y = numbers[1]
+        edited.width = numbers[2]
+        edited.height = numbers[3]
+        edited.rotation = numbers[4]
+        return edited.isValid ? edited : nil
+    }
+
+    private static func format(_ object: CanvasObject) -> [String] {
+        values(object).map { String($0) }
+    }
+
+    private static func values(_ object: CanvasObject) -> [Double] {
+        [object.x, object.y, object.width, object.height, object.rotation]
+    }
+}

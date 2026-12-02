@@ -1,0 +1,244 @@
+import CoreGraphics
+import UIKit
+
+enum ShapeSide: Int, CaseIterable {
+    case start = -1
+    case middle = 0
+    case end = 1
+
+    func coordinate(_ low: CGFloat, _ high: CGFloat) -> CGFloat {
+        switch self {
+        case .start: low
+        case .middle: (low + high) / 2
+        case .end: high
+        }
+    }
+}
+
+enum ShapeHandle: Equatable {
+    case resize(ShapeSide, ShapeSide)
+    case rotate
+    case round(RectangleCorner)
+    case roundPolygon(Int)
+}
+
+struct ShapeHandles {
+    let object: CanvasObject
+    let viewport: CanvasViewport
+    private let polygonVertices: [CGPoint]
+    private let polygonCenter: CGPoint
+
+    init(object: CanvasObject, viewport: CanvasViewport) {
+        self.object = object
+        self.viewport = viewport
+        let vertices = object.polygon?.fittedVertices(in: object.localFrame) ?? []
+        polygonVertices = vertices
+        let count = CGFloat(max(1, vertices.count))
+        polygonCenter = CGPoint(x: vertices.reduce(CGFloat.zero) { $0 + $1.x } / count,
+                                y: vertices.reduce(CGFloat.zero) { $0 + $1.y } / count)
+    }
+
+    var outline: [CGPoint] {
+        RectangleCorner.allCases.map { screenPoint(localPoint(horizontal: $0.horizontal, vertical: $0.vertical)) }
+    }
+
+    var handles: [ShapeHandle] {
+        var result: [ShapeHandle] = [.rotate]
+        for x in ShapeSide.allCases {
+            for y in ShapeSide.allCases where x != .middle || y != .middle {
+                result.append(.resize(x, y))
+            }
+        }
+        let visibleSize = min(object.localFrame.width, object.localFrame.height) * viewport.scale
+        guard visibleSize >= 72 else { return result }
+        if object.canRoundCorners {
+            result += RectangleCorner.allCases.map { .round($0) }
+        } else if !polygonVertices.isEmpty {
+            var occupied = result.map { position(of: $0) }
+            for index in polygonVertices.indices {
+                let handle = ShapeHandle.roundPolygon(index)
+                let center = position(of: handle)
+                if occupied.allSatisfy({ hypot(center.x - $0.x, center.y - $0.y) >= 27 }) {
+                    result.append(handle)
+                    occupied.append(center)
+                }
+            }
+        }
+        return result
+    }
+
+    var rotationBase: CGPoint { screenPoint(localPoint(horizontal: .middle, vertical: .start)) }
+
+    func position(of handle: ShapeHandle) -> CGPoint {
+        switch handle {
+        case .resize(let x, let y):
+            return screenPoint(localPoint(horizontal: x, vertical: y))
+        case .rotate:
+            var local = localPoint(horizontal: .middle, vertical: .start)
+            local.y -= 30 / viewport.scale
+            return screenPoint(local)
+        case .round(let corner):
+            var local = localPoint(horizontal: corner.horizontal, vertical: corner.vertical)
+            let inset: CGFloat = 22 / viewport.scale
+            local.x -= inset * CGFloat(corner.horizontal.rawValue)
+            local.y -= inset * CGFloat(corner.vertical.rawValue)
+            return screenPoint(local)
+        case .roundPolygon(let index):
+            let corner = polygonVertices[index]
+            let inward = polygonInward(from: corner)
+            let inset = min(28 / viewport.scale, hypot(polygonCenter.x - corner.x, polygonCenter.y - corner.y) * 0.6)
+            return screenPoint(CGPoint(x: corner.x + inset * inward.x, y: corner.y + inset * inward.y))
+        }
+    }
+
+    func draw(in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+
+        let points = outline
+        context.setStrokeColor(CurvaTheme.selectionGray.cgColor)
+        context.setLineWidth(1)
+        context.addLines(between: points)
+        context.closePath()
+        context.move(to: rotationBase)
+        context.addLine(to: position(of: .rotate))
+        context.strokePath()
+
+        for handle in handles {
+            let center = position(of: handle)
+            let radius: CGFloat = handle == .rotate ? 8 : 6
+            let rect = CGRect(x: center.x - radius, y: center.y - radius,
+                              width: radius * 2, height: radius * 2)
+            let path: CGPath
+            let fill: UIColor
+            let border: UIColor
+            switch handle {
+            case .resize:
+                path = CGPath(roundedRect: rect, cornerWidth: 2, cornerHeight: 2, transform: nil)
+                fill = CurvaTheme.selectionGray
+                border = CurvaTheme.graphite
+            case .rotate:
+                path = CGPath(ellipseIn: rect, transform: nil)
+                fill = CurvaTheme.orange
+                border = CurvaTheme.graphite
+            case .round, .roundPolygon:
+                path = CGPath(ellipseIn: rect, transform: nil)
+                fill = .white
+                border = CurvaTheme.graphite
+            }
+            context.addPath(path)
+            context.setFillColor(fill.cgColor)
+            context.setStrokeColor(border.cgColor)
+            context.drawPath(using: .fillStroke)
+        }
+    }
+
+    func target(at point: CGPoint) -> ShapeHandle? {
+        var closest: ShapeHandle?
+        var best = CGFloat.infinity
+        for handle in handles {
+            let position = position(of: handle)
+            let distance = hypot(position.x - point.x, position.y - point.y)
+            let hitRadius: CGFloat = handle == .rotate ? 14 : 12
+            if distance <= hitRadius, distance < best {
+                best = distance
+                closest = handle
+            }
+        }
+        return closest
+    }
+
+    func editing(_ handle: ShapeHandle, by screenDelta: CGPoint) -> CanvasObject {
+        guard screenDelta != .zero else { return object }
+        let worldDelta = CGPoint(x: screenDelta.x / viewport.scale, y: screenDelta.y / viewport.scale)
+        let inverse = object.documentTransform.inverted()
+        let moved = worldDelta.applying(inverse)
+        let origin = CGPoint.zero.applying(inverse)
+        let localDelta = CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        var edited = object
+        switch handle {
+        case .resize(let x, let y):
+            let frame = object.localFrame
+            let horizontal = resizedAxis(x, low: frame.minX, high: frame.maxX, delta: localDelta.x)
+            let vertical = resizedAxis(y, low: frame.minY, high: frame.maxY, delta: localDelta.y)
+            let center = CGPoint(x: (horizontal.lowerBound + horizontal.upperBound) / 2,
+                                 y: (vertical.lowerBound + vertical.upperBound) / 2)
+                .applying(object.documentTransform)
+            edited.width = Double(horizontal.upperBound - horizontal.lowerBound)
+            edited.height = Double(vertical.upperBound - vertical.lowerBound)
+            edited.x = Double(center.x) - edited.width / 2
+            edited.y = Double(center.y) - edited.height / 2
+        case .rotate:
+            let center = screenPoint(.zero)
+            let start = position(of: .rotate)
+            let x = start.x - center.x
+            let y = start.y - center.y
+            let nextX = x + screenDelta.x
+            let nextY = y + screenDelta.y
+            guard hypot(nextX, nextY) >= 1 else { return object }
+            let turn = atan2(nextY, nextX) - atan2(y, x)
+            edited.rotation = (object.rotation + Double(turn) * 180 / .pi).remainder(dividingBy: 360)
+        case .round(let corner):
+            guard object.canRoundCorners else { return object }
+            let effective = object.effectiveCornerRadii
+            let inward = -(localDelta.x * CGFloat(corner.horizontal.rawValue) + localDelta.y * CGFloat(corner.vertical.rawValue)) / 2
+            let limit = min(object.width, object.height) / 2
+            let radius = min(limit, max(0, effective[corner] + Double(inward)))
+            guard radius != effective[corner] else { return object }
+            edited.setRectangleRadius(radius, at: corner)
+        case .roundPolygon(let index):
+            guard var polygon = object.polygon, polygonVertices.indices.contains(index) else { return object }
+            let inward = polygonInward(from: polygonVertices[index])
+            let change = localDelta.x * inward.x + localDelta.y * inward.y
+            let limit = Double(polygon.cornerRadiusLimit(for: polygonVertices))
+            let current = min(limit, polygon.individualRadii?[index] ?? polygon.cornerRadius)
+            let radius = min(limit, max(0, current + Double(change)))
+            guard radius != current else { return object }
+            polygon.setRadius(radius, at: index)
+            edited.polygon = polygon
+        }
+        return edited.isValid ? edited : object
+    }
+
+    private func polygonInward(from corner: CGPoint) -> CGPoint {
+        let x = polygonCenter.x - corner.x
+        let y = polygonCenter.y - corner.y
+        let distance = hypot(x, y)
+        guard distance > 0 else { return .zero }
+        return CGPoint(x: x / distance, y: y / distance)
+    }
+
+    private func localPoint(horizontal: ShapeSide, vertical: ShapeSide) -> CGPoint {
+        let frame = object.localFrame
+        return CGPoint(x: horizontal.coordinate(frame.minX, frame.maxX),
+                       y: vertical.coordinate(frame.minY, frame.maxY))
+    }
+
+    private func screenPoint(_ local: CGPoint) -> CGPoint {
+        viewport.viewPoint(at: local.applying(object.documentTransform))
+    }
+
+    private func resizedAxis(_ side: ShapeSide, low: CGFloat, high: CGFloat, delta: CGFloat) -> ClosedRange<CGFloat> {
+        switch side {
+        case .start: min(low + delta, high - 1)...high
+        case .middle: low...high
+        case .end: low...max(high + delta, low + 1)
+        }
+    }
+}
+
+private extension RectangleCorner {
+    var horizontal: ShapeSide {
+        switch self {
+        case .topLeft, .bottomLeft: .start
+        case .topRight, .bottomRight: .end
+        }
+    }
+
+    var vertical: ShapeSide {
+        switch self {
+        case .topLeft, .topRight: .start
+        case .bottomLeft, .bottomRight: .end
+        }
+    }
+}

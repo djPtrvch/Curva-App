@@ -1,0 +1,25 @@
+Curva · Stage 04 · Build 22
+iPadOS 27.2.1
+Compiler ≥ 6.2 · Swift language 5.x
+UIKit taps: 0
+PASS · Core Graphics booleans: Four operations, a hole and a self-intersection matched sample points.
+PASS · Core Image: Inverted white pixel: [0, 0, 0, 255].
+PASS · Image I/O PNG: Two decoded alpha values: [255, 0].
+PASS · Core Text outline: Glyph A has a drawable outline.
+PASS · Core Graphics PDF: 1 page, 120.0 × 80.0 pt.
+PASS · Local atomic write: Read back the test file after replacement.
+PASS · Project recovery: Reopened the latest save, recovered a damaged revision and saved again.
+PASS · Canvas geometry: Zoom anchor: true. Rotated hit: true. Flipped line hit: true. Two-finger navigation: true.
+PASS · Selection handles: Anchored resize: true. Corners: true. Rotation: true. Reload: true. Hit targets: true. Linked corners and polygon: true. Polygon handles: true.
+PASS · Foundation migration: v1 migration, v11 gradient preservation, and justified text round-trip.
+PASS · JPEG EXIF orientation: Stored 32 × 16; decoded 16 × 32.
+PASS · Raster round-trip: PNG crop and alpha: true. JPEG background: true. Sizes: true. Original hash: true.
+PASS · Cover composition: Custom size and saved layers match. Text: true. Photo: true. Shape: true. Transparency: true.
+PASS · Artboard styles: Import and two artboards reopened. Linear gradient: true. Dashed stroke: true. Multiply at 50%: true.
+PASS · Live inspector: Intermediate previews left the stored revision intact. The final edit, including empty text, reopened and round-tripped through undo and redo snapshots.
+PASS · Canvas grouping: Multiple selection, nested order, group displacement, inherited lock, ungroup and reopen passed. Export visibility: true.
+PASS · Guides, snap and alignment: Snap tolerance: true. Align and distribute: true. Reopened: true. Clean export: true. Guide handles and ruler position: true.
+PASS · 16 blend modes: All sampled pixels matched Core Graphics with partially transparent layers.
+PASS · Angular, stroke and effects: Stroke: true. Angular and handles: true. Mask, shadow and blur: true. HEX and sampler: true. Reload and export: true.
+PASS · Gradient color stops and alpha: Independent alpha: true. Move stop: true. Reload: true. Remove stop: true. v10: true.
+PASS · Editor SF Symbols: Save, Align, Flip, Text Alignment, Polygon, and object command symbols are available.
