@@ -11,7 +11,7 @@ struct PreparedRaster: Sendable {
 
 enum RasterError: LocalizedError {
     case unsupportedFormat, invalidImage, imageTooLarge, exportTooLarge, encodingFailed
-    case invalidOriginal
+    case invalidOriginal, adjustmentFailed
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +20,7 @@ enum RasterError: LocalizedError {
         case .imageTooLarge: "This build accepts images up to 32 megapixels and 64 MB."
         case .exportTooLarge: "Choose a smaller export scale. This build exports up to 40 megapixels."
         case .encodingFailed: "Curva could not encode the export."
+        case .adjustmentFailed: "Curva could not apply image adjustments."
         case .invalidOriginal: "The original image is missing or damaged."
         }
     }

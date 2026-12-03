@@ -30,11 +30,11 @@ enum ShapeHandleChecks {
         let hitTargets = checksHitTargets(plain)
         let cornerGeometry = checksCornerGeometry()
         let polygonHandles = checksPolygonHandles()
-        let square = handles.editing(active, by: delta, equalSides: true)
+        let square = handles.editing(active, by: delta, constrainSize: true)
         let squareHandles = ShapeHandles(object: square, viewport: viewport)
         let ellipse = CanvasObject(kind: .ellipse, x: 10, y: 20, width: 90, height: 50)
         let ovalHandles = ShapeHandles(object: ellipse, viewport: CanvasViewport())
-        let circle = ovalHandles.editing(.resize(.end, .middle), by: CGPoint(x: -10, y: 0), equalSides: true)
+        let circle = ovalHandles.editing(.resize(.end, .middle), by: CGPoint(x: -10, y: 0), constrainSize: true)
         let circleHandles = ShapeHandles(object: circle, viewport: CanvasViewport())
         let leftEdge = ShapeHandle.resize(.start, .middle)
         let anchoredSquare = square.width == square.height
@@ -42,9 +42,80 @@ enum ShapeHandleChecks {
         let anchoredCircle = circle.width == 80 && circle.height == 80
             && near(ovalHandles.position(of: leftEdge), circleHandles.position(of: leftEdge))
         let equalSides = anchoredSquare && anchoredCircle
-        let passed = anchored && follows && separateCorners && rotate && reloaded && hitTargets && cornerGeometry && polygonHandles && equalSides
-        let detail = "Anchored resize: \(anchored && follows). Corners: \(separateCorners). Rotation: \(rotate). Reload: \(reloaded). Hit targets: \(hitTargets). Linked corners and polygon: \(cornerGeometry). Polygon handles: \(polygonHandles). Equal sides: \(equalSides)."
+        let proportionalImage = checksProportionalImage()
+        let passed = proportionalImage && anchored && follows && separateCorners && rotate && reloaded && hitTargets && cornerGeometry && polygonHandles && equalSides
+        let detail = "Anchored resize: \(anchored && follows). Corners: \(separateCorners). Rotation: \(rotate). Reload: \(reloaded). Hit targets: \(hitTargets). Linked corners and polygon: \(cornerGeometry). Polygon handles: \(polygonHandles). Equal sides: \(equalSides). Proportional image: \(proportionalImage)."
         return ProbeResult("Selection handles", passed, detail)
+    }
+
+    static func checkArtboardResizeSnapping() -> ProbeResult {
+        let board = CGSize(width: 200, height: 120)
+        let viewport = CanvasViewport(scale: 1.5, origin: CGPoint(x: 18, y: 29))
+        let rectangle = CanvasObject(kind: .rectangle, x: 5, y: 6, width: 188, height: 108)
+        let handles = ShapeHandles(object: rectangle, viewport: viewport)
+        let cases: [(ShapeHandle, ShapeHandle, CGPoint)] = [
+            (.resize(.start, .start), .resize(.end, .end), .zero),
+            (.resize(.end, .start), .resize(.start, .end), CGPoint(x: 200, y: 0)),
+            (.resize(.start, .end), .resize(.end, .start), CGPoint(x: 0, y: 120)),
+            (.resize(.end, .end), .resize(.start, .start), CGPoint(x: 200, y: 120))
+        ]
+        let allCorners = cases.allSatisfy { active, fixed, target in
+            let snapped = handles.snappingResize(active, to: board, constrainSize: false, retaining: nil)
+            let result = ShapeHandles(object: snapped.object, viewport: viewport)
+            return snapped.snap?.x == target.x && snapped.snap?.y == target.y
+                && near(result.position(of: active), viewport.viewPoint(at: target))
+                && near(result.position(of: fixed), handles.position(of: fixed))
+        }
+
+        var image = CanvasObject(kind: .image, x: 112, y: 76, width: 80, height: 40)
+        image.raster = RasterReference(id: UUID(), format: .jpeg, width: 400, height: 200,
+                                       sha256: String(repeating: "0", count: 64))
+        let active = ShapeHandle.resize(.end, .end)
+        let fixed = ShapeHandle.resize(.start, .start)
+        let photoHandles = ShapeHandles(object: image, viewport: CanvasViewport())
+        let corner = photoHandles.snappingResize(active, to: board, constrainSize: true, retaining: nil)
+        let cornerHandles = ShapeHandles(object: corner.object, viewport: CanvasViewport())
+        let preserved = abs(corner.object.width / corner.object.height - 2) < 0.000_001
+            && corner.snap?.x == 200 && corner.snap?.y == 120
+            && near(cornerHandles.position(of: fixed), photoHandles.position(of: fixed))
+
+        image.y = 74
+        let single = ShapeHandles(object: image, viewport: CanvasViewport())
+            .snappingResize(active, to: board, constrainSize: true, retaining: nil)
+        let oneEdge = single.snap?.x == 200 && single.snap?.y == nil
+            && abs(single.object.width / single.object.height - 2) < 0.000_001
+        return ProbeResult("Resize snaps to artboard edges", allCorners && preserved && oneEdge,
+                           "Four corners: \(allCorners). Proportional corner: \(preserved). One reachable edge: \(oneEdge).")
+    }
+
+    private static func checksProportionalImage() -> Bool {
+        var image = CanvasObject(kind: .image, x: 15, y: 30, width: 120, height: 75)
+        image.raster = RasterReference(id: UUID(), format: .jpeg, width: 400, height: 200,
+                                       sha256: String(repeating: "0", count: 64))
+        let viewport = CanvasViewport(scale: 0.75, origin: CGPoint(x: 8, y: 12))
+        let right = ShapeHandle.resize(.end, .middle)
+        let left = ShapeHandle.resize(.start, .middle)
+        let handles = ShapeHandles(object: image, viewport: viewport)
+        let drag = CGPoint(x: 45, y: 0)
+        let resized = handles.editing(right, by: drag, constrainSize: true)
+        let free = handles.editing(right, by: drag)
+        let collapsed = handles.editing(right, by: CGPoint(x: -500, y: 0), constrainSize: true)
+        guard resized.width == 180, resized.height == 90, free.height == 75,
+              collapsed.width == 2, collapsed.height == 1,
+              near(handles.position(of: left), ShapeHandles(object: resized, viewport: viewport).position(of: left))
+        else { return false }
+
+        guard var cropped = image.cropped(to: RasterCrop(left: 0.25)) else { return false }
+        cropped.rotation = 37
+        cropped.flippedHorizontally = true
+        let corner = ShapeHandle.resize(.end, .end)
+        let opposite = ShapeHandle.resize(.start, .start)
+        let cropHandles = ShapeHandles(object: cropped, viewport: viewport)
+        let moved = cropHandles.editing(corner, by: CGPoint(x: -20, y: 31), constrainSize: true)
+        let movedHandles = ShapeHandles(object: moved, viewport: viewport)
+        return abs(moved.width / moved.height - 1.5) < 0.000_001
+            && moved.raster == cropped.raster
+            && near(cropHandles.position(of: opposite), movedHandles.position(of: opposite))
     }
 
     private static func checksCornerGeometry() -> Bool {

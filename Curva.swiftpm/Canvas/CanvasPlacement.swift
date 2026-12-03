@@ -2,14 +2,21 @@ import CoreGraphics
 import Foundation
 
 struct CanvasSnap {
+    static let artboardEdgeTolerance: CGFloat = 12
+
     private let source: CGRect
     private let grid: CGFloat?
+    private let artboardSize: CGSize?
     private let xTargets: [CGFloat]
     private let yTargets: [CGFloat]
 
     struct Match {
+        enum Target: Equatable { case other, artboardEdge, artboardCenter }
         let anchor: CGFloat
         let line: CGFloat
+        var target = Target.other
+
+        var isArtboardEdge: Bool { target == .artboardEdge }
 
         func offset(for delta: CGFloat) -> CGFloat { line - (anchor + delta) }
     }
@@ -25,11 +32,14 @@ struct CanvasSnap {
     init(artboard: Artboard, moving: [CanvasObject], settings: ArtboardAids) {
         let width = CGFloat(artboard.width)
         let height = CGFloat(artboard.height)
-        source = Self.bounds(of: moving)
+        let rows = LayerHierarchy(artboard.objects).rows()
+        let hidden = Set(rows.filter(\.hidden).map(\.id))
+        source = Self.bounds(of: moving.filter { !$0.hidden && !hidden.contains($0.id) })
         grid = settings.snapToGrid ? CGFloat(settings.gridSpacing) : nil
+        artboardSize = settings.snapToArtboard ? CGSize(width: width, height: height) : nil
 
-        var x: [CGFloat] = settings.snapToArtboard ? [0, width / 2, width] : []
-        var y: [CGFloat] = settings.snapToArtboard ? [0, height / 2, height] : []
+        var x: [CGFloat] = []
+        var y: [CGFloat] = []
         if settings.snapToGuides {
             for guide in settings.guides {
                 if guide.axis == .vertical, guide.position <= Double(width) { x.append(CGFloat(guide.position)) }
@@ -38,7 +48,7 @@ struct CanvasSnap {
         }
         if settings.snapToObjects {
             let excluded = Set(moving.map(\.id))
-            for row in LayerHierarchy(artboard.objects).rows()
+            for row in rows
             where !row.hidden && row.object.kind != .group && !excluded.contains(row.id) {
                 let bounds = row.object.documentPath.boundingBoxOfPath
                 x += [bounds.minX, bounds.midX, bounds.maxX]
@@ -50,14 +60,63 @@ struct CanvasSnap {
     }
 
     func placement(for move: CGPoint, atScale scale: CGFloat, retaining previous: Result? = nil) -> Result {
-        let tolerance = 8 / scale
-        let x = bestMatch([source.minX, source.midX, source.maxX],
-                          delta: move.x, targets: xTargets, tolerance: tolerance, previous: previous?.horizontal)
-        let y = bestMatch([source.minY, source.midY, source.maxY],
-                          delta: move.y, targets: yTargets, tolerance: tolerance, previous: previous?.vertical)
+        guard !source.isNull else { return Result(move: move, horizontal: nil, vertical: nil) }
+        let x = axisMatch(anchors: [source.minX, source.midX, source.maxX], delta: move.x,
+                          artboardLength: artboardSize?.width, targets: xTargets, scale: scale,
+                          previous: previous?.horizontal)
+        let y = axisMatch(anchors: [source.minY, source.midY, source.maxY], delta: move.y,
+                          artboardLength: artboardSize?.height, targets: yTargets, scale: scale,
+                          previous: previous?.vertical)
         return Result(move: CGPoint(x: move.x + (x?.offset(for: move.x) ?? 0),
                                     y: move.y + (y?.offset(for: move.y) ?? 0)),
                       horizontal: x, vertical: y)
+    }
+
+    static func resizeEdges(
+        near point: CGPoint, on artboard: CGSize, atScale scale: CGFloat, retaining previous: Result?
+    ) -> Result {
+        let tolerance = artboardEdgeTolerance / scale
+        func edge(near coordinate: CGFloat, length: CGFloat, previous: Match?) -> Match? {
+            if let previous, previous.isArtboardEdge, abs(previous.line - coordinate) <= tolerance * 1.4 {
+                return Match(anchor: coordinate, line: previous.line, target: .artboardEdge)
+            }
+            let boundary = abs(coordinate) <= abs(length - coordinate) ? 0 : length
+            guard abs(boundary - coordinate) <= tolerance else { return nil }
+            return Match(anchor: coordinate, line: boundary, target: .artboardEdge)
+        }
+
+        let x = edge(near: point.x, length: artboard.width, previous: previous?.horizontal)
+        let y = edge(near: point.y, length: artboard.height, previous: previous?.vertical)
+        let correction = CGPoint(x: x?.offset(for: 0) ?? 0, y: y?.offset(for: 0) ?? 0)
+        return Result(move: correction, horizontal: x, vertical: y)
+    }
+
+    private func axisMatch(
+        anchors: [CGFloat], delta: CGFloat, artboardLength: CGFloat?, targets: [CGFloat], scale: CGFloat,
+        previous: Match?
+    ) -> Match? {
+        let tolerance = 8 / scale
+        var center: Match?
+        if let artboardLength {
+            let edgeTolerance = Self.artboardEdgeTolerance / scale
+            if let previous, previous.isArtboardEdge, abs(previous.offset(for: delta)) <= edgeTolerance * 1.4 {
+                return previous
+            }
+            let edges = [Match(anchor: anchors[0], line: 0, target: .artboardEdge),
+                         Match(anchor: anchors[2], line: artboardLength, target: .artboardEdge)]
+            let edge = edges.min { abs($0.offset(for: delta)) < abs($1.offset(for: delta)) }
+            if let edge, abs(edge.offset(for: delta)) <= edgeTolerance { return edge }
+            let candidate = Match(anchor: anchors[1], line: artboardLength / 2, target: .artboardCenter)
+            let allowance = previous?.target == .artboardCenter ? tolerance * 1.4 : tolerance
+            if abs(candidate.offset(for: delta)) <= allowance { center = candidate }
+        }
+
+        let retained = previous?.target == .other ? previous : nil
+        let other = bestMatch(anchors, delta: delta, targets: targets, tolerance: tolerance, previous: retained)
+        if let center, other.map({ abs($0.offset(for: delta)) >= abs(center.offset(for: delta)) }) ?? true {
+            return center
+        }
+        return other
     }
 
     private func bestMatch(

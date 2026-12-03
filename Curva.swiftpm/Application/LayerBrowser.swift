@@ -179,29 +179,19 @@ struct LayerBrowser: View {
             .foregroundStyle(row.hidden ? .secondary : .primary)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(
-                TapGesture(count: 2)
-                    .exclusively(before: TapGesture())
-                    .onEnded { result in
-                        switch result {
-                        case .first: beginRename(row)
-                        case .second:
-                            revealedDeletion = nil
-                            select(row.object)
-                        }
-                    }
-            )
+            .onTapGesture { activateLayer(row) }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { beginRename(row) })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.object.displayName)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { select(row.object) }
+            .accessibilityAction { activateLayer(row) }
             .accessibilityAction(named: Text("Rename Layer")) { beginRename(row) }
             .accessibilityActions {
                 if canDelete && !busy && renaming == nil {
                     Button("Delete Layer") { delete(row.id) }
                 }
             }
-            .highPriorityGesture(reorderGesture(row, rows: rows, viewport: viewport),
+            .simultaneousGesture(reorderGesture(row, rows: rows, viewport: viewport),
                                  including: !busy && !row.locked && revealedDeletion != row.id ? .all : .none)
     }
 
@@ -226,8 +216,14 @@ struct LayerBrowser: View {
         .accessibilityHidden(true)
     }
 
+    private func activateLayer(_ row: LayerRow) {
+        guard !busy, renaming == nil, reorderID == nil else { return }
+        revealedDeletion = nil
+        select(row.object)
+    }
+
     private func beginRename(_ row: LayerRow) {
-        guard !busy, !row.locked else { return }
+        guard !busy, !row.locked, reorderID == nil else { return }
         revealedDeletion = nil
         renaming = row.id
     }

@@ -32,7 +32,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     let images: [UUID: CGImage]
     let zoom: CanvasZoom
     let busy: Bool
-    let showSavedFeedback: Bool
     let backButton: BackButton
     let header: Header
     let select: (UUID?) -> Void
@@ -45,6 +44,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private enum Panel: String { case layers = "Layers", inspector = "Inspector" }
     @State private var panel: Panel?
     @State private var fontPickerLayerID: UUID?
+    @State private var cropLayerID: UUID?
     @State private var textOutlineMessage: String?
     @State private var collapsedGroups: Set<UUID> = []
     @State private var selectingMultiple = false
@@ -75,6 +75,14 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         }
     }
 
+    private var activeCropLayer: UUID? {
+        guard pathMode == .select, !selectingMultiple, let cropLayerID,
+              let selected, selected.id == cropLayerID, selected.raster != nil,
+              let row = hierarchy.rows().first(where: { $0.id == cropLayerID }),
+              !row.hidden, !row.locked else { return nil }
+        return cropLayerID
+    }
+
     private var editingGradient: Bool {
         guard pathMode == .select, !selectingMultiple else { return false }
         let fill = selected?.style?.fill
@@ -83,7 +91,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let panelStartsAtTop = geometry.size.width >= 960
             let panelWidth = min(264, geometry.size.width * 0.72)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -92,17 +99,10 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                         header
                         canvasArea
                             .overlay(alignment: .trailing) {
-                                if !panelStartsAtTop, let panel {
-                                    detailPanel(panel).frame(width: panelWidth)
-                                }
+                                if let panel { detailPanel(panel).frame(width: panelWidth) }
                             }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .trailing) {
-                        if panelStartsAtTop, let panel {
-                            detailPanel(panel).frame(width: panelWidth)
-                        }
-                    }
                 }
                 Divider()
                 footer(panelWidth: panelWidth)
@@ -113,8 +113,18 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             setPathMode(.select)
         }
         .onChange(of: panel) { _, _ in fontPickerLayerID = nil }
-        .onChange(of: selectingMultiple) { _, _ in fontPickerLayerID = nil }
+        .onChange(of: selectingMultiple) { _, _ in
+            cropLayerID = nil
+            fontPickerLayerID = nil
+        }
+        .onChange(of: pathMode) { _, mode in
+            if mode != .select { cropLayerID = nil }
+        }
+        .onChange(of: activeCropLayer) { _, id in
+            if id == nil, pathMode == .select { cropLayerID = nil }
+        }
         .onChange(of: selected?.id) { _, _ in
+            cropLayerID = nil
             fontPickerLayerID = nil
             textOutlineMessage = nil
         }
@@ -161,7 +171,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             eraserDiameter: eraserDiameter, showStrokeWidthPreview: adjustingStrokeWidth, penNodes: penDraft.nodes,
             appendPenNode: { penDraft.append($0) }, closePen: { finishPen(closed: true) },
             selectedNodeIndex: selectedNodeIndex, pickNode: { selectedNodeIndex = $0 },
-            commitGesture: commitGesture
+            commitGesture: commitGesture, cropLayerID: activeCropLayer
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
@@ -175,21 +185,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                     }
                 }
                 else if pathMode == .nodes { nodeCommands }
+                else if activeCropLayer != nil { cropCommands }
                 else if pathMode == .select { selectionMenu }
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 18)
-        }
-        .overlay(alignment: .top) {
-            if showSavedFeedback {
-                Label("Saved", systemImage: "checkmark")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 10)
-                    .allowsHitTesting(false)
-            }
         }
     }
 
@@ -559,6 +559,19 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         select(groupScope)
     }
 
+    private var cropCommands: some View {
+        floatingCommands {
+            commandButton("Reset Crop", symbol: "arrow.counterclockwise") {
+                if let original = selected {
+                    commitGesture(.crop(original: original, bounds: RasterCrop())) { _ in }
+                }
+            }
+            .disabled(busy || selected?.raster?.crop == RasterCrop())
+            commandButton("Done", symbol: "checkmark") { cropLayerID = nil }
+                .disabled(busy)
+        }
+    }
+
     @ViewBuilder
     private var selectionMenu: some View {
         if selectingMultiple || selected != nil {
@@ -788,12 +801,23 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 Divider()
             }
             if selected.raster != nil {
-                RasterCropFields(
+                Button("Crop", systemImage: "crop") {
+                    if activeCropLayer != nil { cropLayerID = nil }
+                    else {
+                        setPathMode(.select)
+                        cropLayerID = selected.id
+                    }
+                }
+                .buttonStyle(InspectorButtonStyle(selected: activeCropLayer != nil))
+                .accessibilityAddTraits(activeCropLayer != nil ? .isSelected : [])
+                .disabled(busy || editingLocked || hierarchy.rows().first(where: { $0.id == selected.id })?.hidden != false)
+                ImageAdjustmentsInspector(
                     object: selected,
-                    interaction: { interaction(.crop, $0) }, preview: preview
+                    interaction: { interaction(.imageAdjustment($0), $1) },
+                    preview: preview
                 )
-                    .id(selected.id)
-                    .disabled(busy || editingLocked)
+                .id(selected.id)
+                .disabled(busy || editingLocked)
             }
             appearanceInspector(selected, locked: editingLocked)
         }

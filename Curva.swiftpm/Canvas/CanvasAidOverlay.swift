@@ -3,7 +3,7 @@ import UIKit
 enum CanvasAidOverlay {
     static func draw(
         _ aids: ArtboardAids, on page: CGRect, viewport: CanvasViewport, viewBounds: CGRect,
-        snap: CanvasSnap.Result?, in context: CGContext
+        in context: CGContext
     ) {
         let scale = viewport.scale
         let visible = CGRect(origin: viewport.documentPoint(at: viewBounds.origin),
@@ -41,11 +41,29 @@ enum CanvasAidOverlay {
             }
             context.strokePath()
         }
-        if let snap {
-            context.setStrokeColor(CurvaTheme.orange.cgColor)
-            context.setLineDash(phase: 0, lengths: [5 / scale, 4 / scale])
-            if let x = snap.x { vertical(x, in: visible, context: context) }
-            if let y = snap.y { horizontal(y, in: visible, context: context) }
+    }
+
+    static func drawSnap(
+        _ snap: CanvasSnap.Result, on page: CGRect, viewport: CanvasViewport, viewBounds: CGRect,
+        in context: CGContext
+    ) {
+        let visible = viewport.viewRect(for: page).intersection(viewBounds)
+        guard !visible.isNull, !visible.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(CurvaTheme.orange.cgColor)
+        if let match = snap.horizontal {
+            context.setLineWidth(match.isArtboardEdge ? 2 : 1)
+            context.setLineDash(phase: 0, lengths: match.isArtboardEdge ? [] : [5, 4])
+            let x = viewport.viewPoint(at: CGPoint(x: match.line, y: 0)).x
+            vertical(x, in: visible, context: context)
+            context.strokePath()
+        }
+        if let match = snap.vertical {
+            context.setLineWidth(match.isArtboardEdge ? 2 : 1)
+            context.setLineDash(phase: 0, lengths: match.isArtboardEdge ? [] : [5, 4])
+            let y = viewport.viewPoint(at: CGPoint(x: 0, y: match.line)).y
+            horizontal(y, in: visible, context: context)
             context.strokePath()
         }
     }

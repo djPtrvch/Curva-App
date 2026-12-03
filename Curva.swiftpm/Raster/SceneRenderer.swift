@@ -105,7 +105,8 @@ enum SceneRenderer {
                 }
             } else if let reference = object.raster {
                 if let bitmap = try image(reference) {
-                    drawImage(bitmap, object: object, crop: reference.crop, in: target)
+                    let adjusted = try RasterAdjustmentRenderer.render(bitmap, reference: reference)
+                    drawImage(adjusted, object: object, crop: reference.crop, in: target)
                 }
             } else if let text = object.text {
                 drawText(text, object: object, style: style, in: target)

@@ -40,5 +40,7 @@ struct ArtboardAids: Codable, Equatable, Sendable {
             && guides.allSatisfy { $0.position.isFinite && (0...16_384).contains($0.position) }
     }
 
+    var rulersVisible: Bool { showRulers ?? true }
+
     var snapping: Bool { snapToGrid || snapToGuides || snapToObjects || snapToArtboard }
 }

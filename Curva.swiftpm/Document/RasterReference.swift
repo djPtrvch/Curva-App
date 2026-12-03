@@ -19,11 +19,12 @@ struct RasterReference: Codable, Equatable, Sendable {
     let height: Int
     let sha256: String
     var crop = RasterCrop()
+    var adjustments: ImageAdjustments?
 
     var filename: String { "\(id.uuidString).\(format.fileExtension)" }
 
     var isValid: Bool {
-        width > 0 && height > 0 && sha256.count == 64 && crop.isValid
+        width > 0 && height > 0 && sha256.count == 64 && crop.isValid && adjustments?.isValid != false
     }
 }
 

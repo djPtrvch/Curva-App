@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 08 · Build 63",
+            "Curva · Stage 09 · Build 71",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -141,7 +141,7 @@ struct DiagnosticsView: View {
     }
 
     private func checkEditorSymbols() -> ProbeResult {
-        var names: [String] = [EditorSymbols.save, ShapeKind.polygon.symbol]
+        var names: [String] = [EditorSymbols.importImage, ShapeKind.polygon.symbol]
         names.append(contentsOf: [EditorSymbols.artboards, EditorSymbols.nodes, EditorSymbols.pencil])
         names.append(contentsOf: [EditorSymbols.brush, EditorSymbols.eraser, EditorSymbols.knife])
         names.append(contentsOf: [
@@ -159,9 +159,19 @@ struct DiagnosticsView: View {
         names.append(contentsOf: TextParagraphAlignment.allCases.map { EditorSymbols.textAlignment($0) })
         let missing = names.filter { UIImage(systemName: $0) == nil }
         let detail = missing.isEmpty
-            ? "Artboards, Pencil, Brush, Eraser, Nodes, Save, Align, Flip, Text Alignment, Polygon, and object command symbols are available."
+            ? "Artboards, Pencil, Brush, Eraser, Nodes, Import, Align, Flip, Text Alignment, Polygon, and object command symbols are available."
             : "Missing: \(missing.joined(separator: ", "))."
         return ProbeResult("Editor SF Symbols", missing.isEmpty, detail)
+    }
+
+    private func checkAdjustmentSensitivity() -> ProbeResult {
+        let normal = PrecisionAdjustmentSlider.movementGain(verticalOffset: 0)
+        let near = PrecisionAdjustmentSlider.movementGain(verticalOffset: 26)
+        let far = PrecisionAdjustmentSlider.movementGain(verticalOffset: 58)
+        let below = PrecisionAdjustmentSlider.movementGain(verticalOffset: -58)
+        let valid = normal == 1 && near == 0.5 && far == 0.25 && below == far
+        return ProbeResult("Image adjustment drag sensitivity", valid,
+                           "At track: \(normal). Near: \(near). Far: \(far). Below: \(below).")
     }
 
     private func runChecks() {
@@ -181,6 +191,7 @@ struct DiagnosticsView: View {
         checks.append(CanvasChecks.geometry())
         checks.append(CanvasChecks.selectionHits())
         checks.append(ShapeHandleChecks.run())
+        checks.append(ShapeHandleChecks.checkArtboardResizeSnapping())
         checks.append(VectorPathChecks.run())
         checks.append(VectorPathChecks.editing())
         checks.append(VectorPathChecks.pencil())
@@ -218,6 +229,7 @@ struct DiagnosticsView: View {
         }.value
         checks.append(contentsOf: appearanceResults)
         checks.append(checkEditorSymbols())
+        checks.append(checkAdjustmentSensitivity())
         results = checks
         if let png = output.png {
             exportedPNG = ProbePNG(data: png)

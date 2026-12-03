@@ -148,8 +148,8 @@ struct ShapeHandles {
         return closest
     }
 
-    func editing(_ handle: ShapeHandle, by screenDelta: CGPoint, equalSides: Bool = false) -> CanvasObject {
-        guard screenDelta != .zero || equalSides else { return object }
+    func editing(_ handle: ShapeHandle, by screenDelta: CGPoint, constrainSize: Bool = false) -> CanvasObject {
+        guard screenDelta != .zero || constrainSize else { return object }
         let worldDelta = CGPoint(x: screenDelta.x / viewport.scale, y: screenDelta.y / viewport.scale)
         let inverse = object.documentTransform.inverted()
         let moved = worldDelta.applying(inverse)
@@ -163,13 +163,19 @@ struct ShapeHandles {
             var vertical = resizedAxis(y, low: frame.minY, high: frame.maxY, delta: localDelta.y)
             let width = horizontal.upperBound - horizontal.lowerBound
             let height = vertical.upperBound - vertical.lowerBound
-            if equalSides {
+            if constrainSize, let raster = object.raster {
+                let size = proportionalSize(width: width, height: height, horizontal: x, vertical: y, raster: raster)
+                horizontal = anchoredAxis(x, within: horizontal, length: size.width)
+                vertical = anchoredAxis(y, within: vertical, length: size.height)
+                edited.width = Double(size.width)
+                edited.height = Double(size.height)
+            } else if constrainSize {
                 let side: CGFloat
                 if x == .middle { side = height }
                 else if y == .middle { side = width }
                 else { side = (width + height) / 2 }
-                horizontal = equalAxis(x, within: horizontal, length: side)
-                vertical = equalAxis(y, within: vertical, length: side)
+                horizontal = anchoredAxis(x, within: horizontal, length: side)
+                vertical = anchoredAxis(y, within: vertical, length: side)
                 edited.width = Double(side)
                 edited.height = Double(side)
             } else {
@@ -213,6 +219,65 @@ struct ShapeHandles {
         return edited.isValid ? edited : object
     }
 
+    func snappingResize(
+        _ handle: ShapeHandle, to artboard: CGSize, constrainSize: Bool, retaining previous: CanvasSnap.Result?
+    ) -> (object: CanvasObject, snap: CanvasSnap.Result?) {
+        guard case .resize(let horizontal, let vertical) = handle else { return (object, nil) }
+
+        let position = viewport.documentPoint(at: self.position(of: handle))
+        let targets = CanvasSnap.resizeEdges(near: position, on: artboard, atScale: viewport.scale, retaining: previous)
+        guard targets.horizontal != nil || targets.vertical != nil else { return (object, nil) }
+
+        var corrections = [CGPoint.zero]
+        let freeCorner = horizontal != .middle && vertical != .middle && !constrainSize
+        if freeCorner {
+            corrections += [targets.move, CGPoint(x: targets.move.x, y: 0), CGPoint(x: 0, y: targets.move.y)]
+        } else {
+            // A side handle or a proportional resize has only one direction of travel.
+            let local = CGPoint(x: CGFloat(horizontal.rawValue) * object.localFrame.width,
+                                y: CGFloat(vertical.rawValue) * object.localFrame.height)
+            let transform = object.documentTransform
+            let end = local.applying(transform)
+            let origin = CGPoint.zero.applying(transform)
+            let vector = CGPoint(x: end.x - origin.x, y: end.y - origin.y)
+            let length = hypot(vector.x, vector.y)
+            guard length > 0 else { return (object, nil) }
+            let direction = CGPoint(x: vector.x / length, y: vector.y / length)
+            if targets.horizontal != nil, abs(direction.x) > 0.000_001 {
+                let distance = targets.move.x / direction.x
+                corrections.append(CGPoint(x: direction.x * distance, y: direction.y * distance))
+            }
+            if targets.vertical != nil, abs(direction.y) > 0.000_001 {
+                let distance = targets.move.y / direction.y
+                corrections.append(CGPoint(x: direction.x * distance, y: direction.y * distance))
+            }
+        }
+
+        let tolerance = CanvasSnap.artboardEdgeTolerance * 1.4
+        var best = object
+        var snap: CanvasSnap.Result?
+        var bestCount = 0
+        var bestDistance = CGFloat.infinity
+        for correction in corrections {
+            let distance = hypot(correction.x, correction.y) * viewport.scale
+            guard freeCorner || distance <= tolerance else { continue }
+            let screenDelta = CGPoint(x: correction.x * viewport.scale, y: correction.y * viewport.scale)
+            let candidate = correction == .zero ? object : editing(handle, by: screenDelta, constrainSize: constrainSize)
+            let candidateHandles = ShapeHandles(object: candidate, viewport: viewport)
+            let actual = viewport.documentPoint(at: candidateHandles.position(of: handle))
+            let x = targets.horizontal.flatMap { abs($0.line - actual.x) * viewport.scale < 0.01 ? $0 : nil }
+            let y = targets.vertical.flatMap { abs($0.line - actual.y) * viewport.scale < 0.01 ? $0 : nil }
+            let count = (x == nil ? 0 : 1) + (y == nil ? 0 : 1)
+            if count > 0, count > bestCount || (count == bestCount && distance < bestDistance) {
+                best = candidate
+                snap = CanvasSnap.Result(move: correction, horizontal: x, vertical: y)
+                bestCount = count
+                bestDistance = distance
+            }
+        }
+        return (best, snap)
+    }
+
     private func polygonInward(from corner: CGPoint) -> CGPoint {
         let x = polygonCenter.x - corner.x
         let y = polygonCenter.y - corner.y
@@ -231,7 +296,30 @@ struct ShapeHandles {
         viewport.viewPoint(at: local.applying(object.documentTransform))
     }
 
-    private func equalAxis(
+    private func proportionalSize(
+        width: CGFloat, height: CGFloat, horizontal: ShapeSide, vertical: ShapeSide, raster: RasterReference
+    ) -> CGSize {
+        let crop = raster.crop
+        let sourceWidth = CGFloat(raster.width) * CGFloat(1 - crop.left - crop.right)
+        let sourceHeight = CGFloat(raster.height) * CGFloat(1 - crop.top - crop.bottom)
+        let longSide = max(sourceWidth, sourceHeight)
+        let unitWidth = max(0.000_001, sourceWidth / longSide)
+        let unitHeight = max(0.000_001, sourceHeight / longSide)
+
+        let requested: CGFloat
+        if horizontal == .middle {
+            requested = height / unitHeight
+        } else if vertical == .middle {
+            requested = width / unitWidth
+        } else {
+            // Use the point on the fixed-ratio diagonal closest to the dragged corner.
+            requested = (width * unitWidth + height * unitHeight) / (unitWidth * unitWidth + unitHeight * unitHeight)
+        }
+        let length = min(1_000_000, max(1 / min(unitWidth, unitHeight), requested))
+        return CGSize(width: max(1, length * unitWidth), height: max(1, length * unitHeight))
+    }
+
+    private func anchoredAxis(
         _ side: ShapeSide, within range: ClosedRange<CGFloat>, length: CGFloat
     ) -> ClosedRange<CGFloat> {
         switch side {

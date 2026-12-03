@@ -5,7 +5,7 @@ final class ResizeGesture: UIGestureRecognizer {
     var startsOnHandle: ((CGPoint) -> Bool)?
     private(set) var start = CGPoint.zero
     private(set) var translation = CGPoint.zero
-    private(set) var equalSides = false
+    private(set) var constrainSize = false
     var hasHandle: Bool { handleTouch != nil }
 
     private var handleTouch: UITouch?
@@ -40,7 +40,7 @@ final class ResizeGesture: UIGestureRecognizer {
         translation = CGPoint(x: location.x - start.x, y: location.y - start.y)
         refreshModifier()
         if state == .possible {
-            if modifierTouch != nil, !equalSides {
+            if modifierTouch != nil, !constrainSize {
                 state = .failed
             } else if hypot(translation.x, translation.y) >= 5 {
                 state = .began
@@ -58,7 +58,7 @@ final class ResizeGesture: UIGestureRecognizer {
             state = state == .possible ? .failed : .ended
         } else if let modifierTouch, touches.contains(modifierTouch) {
             self.modifierTouch = nil
-            equalSides = false
+            constrainSize = false
             if state == .began || state == .changed {
                 state = .changed
             } else if handleTouch == nil {
@@ -76,15 +76,15 @@ final class ResizeGesture: UIGestureRecognizer {
         handleTouch = nil
         modifierTouch = nil
         translation = .zero
-        equalSides = false
+        constrainSize = false
     }
 
     private func refreshModifier() {
         guard let view, let modifierTouch else {
-            equalSides = false
+            constrainSize = false
             return
         }
-        equalSides = !movedModifier(modifierTouch, in: view)
+        constrainSize = !movedModifier(modifierTouch, in: view)
     }
 
     private func movedModifier(_ touch: UITouch, in view: UIView) -> Bool {

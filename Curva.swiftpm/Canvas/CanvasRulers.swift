@@ -2,7 +2,7 @@ import UIKit
 
 @MainActor
 enum CanvasRulers {
-    static let band: CGFloat = 22
+    static let band: CGFloat = 28
 
     static func tickStep(atScale scale: CGFloat) -> CGFloat {
         let gaps: [CGFloat] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
@@ -21,18 +21,15 @@ enum CanvasRulers {
         let rulers = bands(around: viewport.viewRect(for: page))
         let top = rulers.top.intersection(viewBounds)
         let left = rulers.left.intersection(viewBounds)
-        let corner = rulers.corner.intersection(viewBounds)
-        guard !top.isEmpty || !left.isEmpty || !corner.isEmpty else { return }
+        guard !top.isEmpty || !left.isEmpty else { return }
         let step = tickStep(atScale: viewport.scale)
 
         context.saveGState()
         defer { context.restoreGState() }
-        context.setFillColor(UIColor(white: 0.15, alpha: 0.96).cgColor)
-        [top, left, corner].filter { !$0.isEmpty }.forEach { context.fill($0) }
         context.setStrokeColor(UIColor(white: 0.72, alpha: 1).cgColor)
         context.setLineWidth(1)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
+        let labels: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
             .foregroundColor: UIColor(white: 0.9, alpha: 1)
         ]
 
@@ -45,11 +42,15 @@ enum CanvasRulers {
             ticks(from: max(page.minX, first), through: min(page.maxX, last), step: step) { coordinate, isMajor in
                 let x = viewport.viewPoint(at: CGPoint(x: coordinate, y: 0)).x
                 context.move(to: CGPoint(x: x, y: edge))
-                context.addLine(to: CGPoint(x: x, y: edge - (isMajor ? 7 : 4)))
+                context.addLine(to: CGPoint(x: x, y: edge - (isMajor ? 13 : 7)))
                 context.strokePath()
                 if isMajor {
-                    let origin = CGPoint(x: x + 2, y: rulers.top.minY + 2)
-                    (String(Int(coordinate.rounded())) as NSString).draw(at: origin, withAttributes: attributes)
+                    let label = String(Int(coordinate.rounded())) as NSString
+                    let width = label.size(withAttributes: labels).width
+                    if top.width >= width + 4 {
+                        let labelX = max(top.minX + 2, min(x + 2, top.maxX - width - 2))
+                        label.draw(at: CGPoint(x: labelX, y: edge - 27), withAttributes: labels)
+                    }
                 }
             }
             context.restoreGState()
@@ -64,14 +65,19 @@ enum CanvasRulers {
             ticks(from: max(page.minY, first), through: min(page.maxY, last), step: step) { coordinate, isMajor in
                 let y = viewport.viewPoint(at: CGPoint(x: 0, y: coordinate)).y
                 context.move(to: CGPoint(x: edge, y: y))
-                context.addLine(to: CGPoint(x: edge - (isMajor ? 7 : 4), y: y))
+                context.addLine(to: CGPoint(x: edge - (isMajor ? 13 : 7), y: y))
                 context.strokePath()
                 if isMajor {
-                    context.saveGState()
-                    context.translateBy(x: edge - 7, y: y + 2)
-                    context.rotate(by: .pi / 2)
-                    (String(Int(coordinate.rounded())) as NSString).draw(at: .zero, withAttributes: attributes)
-                    context.restoreGState()
+                    let label = String(Int(coordinate.rounded())) as NSString
+                    let width = label.size(withAttributes: labels).width
+                    if left.height >= width + 4 {
+                        let labelY = max(left.minY + 2, min(y + 2, left.maxY - width - 2))
+                        context.saveGState()
+                        context.translateBy(x: edge - 15, y: labelY)
+                        context.rotate(by: .pi / 2)
+                        label.draw(at: .zero, withAttributes: labels)
+                        context.restoreGState()
+                    }
                 }
             }
             context.restoreGState()

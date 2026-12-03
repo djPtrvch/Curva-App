@@ -8,7 +8,6 @@ struct ContentView: View {
     @State private var inspectorInteractions: Set<InspectorInteraction> = []
     @State private var listing = ProjectListing()
     @State private var session: EditingSession?
-    @State private var savedFeedback: UUID?
     @State private var zoom = CanvasZoom(mode: .fit)
     @State private var showingCanvasAids = false
     @State private var closingProject = false
@@ -71,11 +70,6 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .task { await refresh() }
-        .task(id: savedFeedback) {
-            guard let token = savedFeedback else { return }
-            try? await Task.sleep(for: .milliseconds(1300))
-            if !Task.isCancelled, savedFeedback == token { savedFeedback = nil }
-        }
         .task(id: autosaveID) {
             guard let token = autosaveID else { return }
             do {
@@ -214,7 +208,7 @@ struct ContentView: View {
         let artboard = liveEdit?.previewing(board) ?? board
         return EditorWorkspace(
             artboard: artboard, selection: selection, images: previews, zoom: zoom,
-            busy: busy, showSavedFeedback: savedFeedback != nil,
+            busy: busy,
             backButton: projectBackButton, header: editorHeader(for: session),
             select: { selection = $0 },
             edit: { action in finishLiveEdit { editCanvas(action) } },
@@ -231,7 +225,7 @@ struct ContentView: View {
 
     private func editorHeader(for session: EditingSession) -> some View {
         let name = session.project.document.name
-        let titleWidth: CGFloat = 112
+        let titleWidth: CGFloat = 140
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
@@ -279,12 +273,25 @@ struct ContentView: View {
     }
 
     private func editorTitle(_ name: String) -> some View {
-        Text(name)
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .accessibilityHeading(.h1)
-            .accessibilityLabel(Text(name))
+        HStack(spacing: 4) {
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityHeading(.h1)
+                .accessibilityLabel(Text(name))
+            Button {
+                finishLiveEdit { nameRequest = .rename(name) }
+            } label: {
+                Label("Rename Project", systemImage: EditorSymbols.pencil)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: EditorSymbols.toolbarIconSize))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
     }
 
     private func editorToolbar(for session: EditingSession) -> some View {
@@ -341,19 +348,6 @@ struct ContentView: View {
             artboardMenu(for: session.project.document).frame(width: buttonWidth, height: 42)
 
             Button {
-                finishLiveEdit { savedFeedback = UUID() }
-            } label: {
-                Label("Save", systemImage: EditorSymbols.save)
-                    .labelStyle(.iconOnly)
-                    .frame(width: buttonWidth, height: 42)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Save")
-            .help("Save")
-            .disabled(busy)
-            .keyboardShortcut("s", modifiers: .command)
-
-            Button {
                 finishLiveEdit { exportPresented = true }
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
@@ -362,18 +356,18 @@ struct ContentView: View {
             .disabled(busy)
 
             Menu {
-                Button("Import from Files", systemImage: "folder") { finishLiveEdit { importingFiles = true } }
                 Button("Import from Photos", systemImage: "photo") { finishLiveEdit { importingPhotos = true } }
-                Divider()
-                Button("Rename Project", systemImage: "pencil") {
-                    finishLiveEdit { nameRequest = .rename(session.project.document.name) }
-                }
-                Divider()
-                Button("Settings", systemImage: "gearshape") {
-                    finishLiveEdit { showingSettings = true }
-                }
+                Button("Import from Files", systemImage: "folder") { finishLiveEdit { importingFiles = true } }
             } label: {
-                Label("Document Actions", systemImage: "ellipsis.circle")
+                Label("Import", systemImage: EditorSymbols.importImage)
+                    .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
+            }
+            .disabled(busy)
+
+            Button {
+                finishLiveEdit { showingSettings = true }
+            } label: {
+                Label("Settings", systemImage: "gearshape")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
             .disabled(busy)
@@ -530,7 +524,6 @@ struct ContentView: View {
             session = nil
             pathMode = .select
             penDraft = PenDraft()
-            savedFeedback = nil
             showingCanvasAids = false
             zoom = CanvasZoom(mode: .fit)
             activeArtboard = nil
@@ -641,6 +634,18 @@ struct ContentView: View {
             case .warp(let original, let replacement):
                 focus = original.id
                 changed = document.artboards[index].applyWarp(from: original, to: replacement)
+            case .crop(let original, let bounds):
+                let board = document.artboards[index]
+                guard selection == original.id, let layer = board.objects.firstIndex(of: original),
+                      let row = LayerHierarchy(board.objects).rows().first(where: { $0.id == original.id }),
+                      !row.hidden, !row.locked, let cropped = original.cropped(to: bounds),
+                      cropped != original else {
+                    completion(false)
+                    return
+                }
+                focus = original.id
+                changed = true
+                document.artboards[index].objects[layer] = cropped
             case .transform(let object):
                 focus = object.id
                 changed = document.artboards[index].applyShapeTransform(object)

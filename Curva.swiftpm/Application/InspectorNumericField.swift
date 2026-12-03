@@ -10,6 +10,7 @@ struct InspectorNumericField<Key: Hashable>: View {
     var unit: String? = nil
     var fractionDigits = 1
     var sensitivity = 1.0
+    var onReset: (() -> Void)? = nil
     var onScrubbing: (Bool) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -60,7 +61,7 @@ struct InspectorNumericField<Key: Hashable>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
-        .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { result in
+        .highPriorityGesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { result in
             switch result {
             case .first: reset()
             case .second:
@@ -98,6 +99,10 @@ struct InspectorNumericField<Key: Hashable>: View {
 
     private func reset() {
         guard isEnabled else { return }
+        if let onReset {
+            onReset()
+            return
+        }
         focus.wrappedValue = nil
         let restored = fractionDigits == 0
             ? InspectorNumber.scrubbed(defaultValue, in: range, fractionDigits: 0)
@@ -150,6 +155,7 @@ struct InspectorSliderField: View {
     var step: Double? = nil
     var percent = false
     var accessibilityTitle: String? = nil
+    var precisionDrag = false
     var onEditing: (Bool) -> Void
 
     @FocusState private var focus: Field?
@@ -164,13 +170,18 @@ struct InspectorSliderField: View {
             InspectorFieldRow(title: title) {
                 InspectorNumericField(title: accessibilityTitle ?? title, text: $text, focus: $focus, key: .value,
                                       range: (range.lowerBound * scale)...(range.upperBound * scale),
-                                      defaultValue: defaultValue * scale, unit: percent ? "%" : nil) {
+                                      defaultValue: defaultValue * scale, unit: percent ? "%" : nil,
+                                      onReset: resetValue) {
                     scrubbing = $0
                 }
             }
 
             Group {
-                if let step {
+                if precisionDrag {
+                    PrecisionAdjustmentSlider(title: accessibilityTitle ?? title, value: $value, range: range,
+                                              step: step ?? 0.1, onEditing: slide, reset: resetValue)
+                        .frame(height: 36)
+                } else if let step {
                     Slider(value: $value, in: range, step: step, onEditingChanged: slide)
                 } else {
                     Slider(value: $value, in: range, onEditingChanged: slide)
@@ -198,6 +209,13 @@ struct InspectorSliderField: View {
             }
         }
         .onDisappear { onEditing(false) }
+    }
+
+    private func resetValue() {
+        let restored = min(range.upperBound, max(range.lowerBound, defaultValue))
+        value = restored
+        text = String(restored * scale)
+        focus = nil
     }
 
     private func slide(_ editing: Bool) {

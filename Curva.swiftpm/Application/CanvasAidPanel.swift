@@ -13,7 +13,7 @@ struct CanvasAidPanel: View {
                 Section("Grid") {
                     Toggle("Show Grid", isOn: value(\.showGrid))
                     Toggle("Show Rulers", isOn: Binding(
-                        get: { settings.showRulers ?? false },
+                        get: { settings.rulersVisible },
                         set: { enabled in
                             var changed = settings
                             changed.showRulers = enabled

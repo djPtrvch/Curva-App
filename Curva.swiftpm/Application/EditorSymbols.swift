@@ -31,7 +31,7 @@ enum EditorSymbols {
     static let cancel = "xmark"
     static let clearSelection = "xmark.circle"
 
-    static let save = "square.and.arrow.down"
+    static let importImage = "photo.badge.plus"
 
     static func booleanOperation(_ operation: BooleanOperation) -> String {
         switch operation {

@@ -45,19 +45,46 @@ enum CanvasAidChecks {
             let saved = try await store.save(document, over: project)
             let reopened = try await store.open(saved.id)
             let persisted = reopened.document.artboards == [board]
+            var rulersOff = prefs
+            rulersOff.showRulers = false
+            let rulerData = try JSONEncoder().encode(rulersOff)
+            let restoredRulerSettings = try JSONDecoder().decode(ArtboardAids.self, from: rulerData)
+            let rulerDefaults = ArtboardAids().rulersVisible && !restoredRulerSettings.rulersVisible
             let snapshot = reopened.document.artboards[0]
             let assets = await store.assetFolder(for: saved.id)
             let overlayExcluded = try await Task.detached {
                 try exportExcludesAid(snapshot, assets: assets)
             }.value
             let gestures = await checksGuideHandles()
+            let artboardSnap = checksArtboardSnap()
             return ProbeResult(
-                "Guides, snap and alignment", placed && aligned && centered && keyAligned && persisted && overlayExcluded && gestures,
-                "Snap tolerance: \(placed). Align and distribute: \(aligned && centered && keyAligned). Reopened: \(persisted). Clean export: \(overlayExcluded). Guide handles and ruler position: \(gestures)."
+                "Guides, snap and alignment",
+                placed && aligned && centered && keyAligned && persisted && overlayExcluded && gestures && rulerDefaults && artboardSnap,
+                "Snap tolerance: \(placed). Align and distribute: \(aligned && centered && keyAligned). Reopened: \(persisted). Clean export: \(overlayExcluded). Guide handles and ruler position: \(gestures). Ruler defaults and opt-out: \(rulerDefaults). Artboard edges and center: \(artboardSnap)."
             )
         } catch {
             return ProbeResult("Guides, snap and alignment", false, error.localizedDescription)
         }
+    }
+
+    private static func checksArtboardSnap() -> Bool {
+        let moving = CanvasObject(kind: .rectangle, x: 30, y: 25, width: 40, height: 20)
+        let board = Artboard(id: UUID(), width: 200, height: 120, objects: [moving])
+        let settings = ArtboardAids(snapToArtboard: true)
+        let snap = CanvasSnap(artboard: board, moving: [moving], settings: settings)
+        let leading = snap.placement(for: CGPoint(x: -25, y: -20), atScale: 2)
+        let trailing = snap.placement(for: CGPoint(x: 125, y: 70), atScale: 2)
+        let centered = snap.placement(for: CGPoint(x: 48, y: 23), atScale: 2)
+        let pastEdge = snap.placement(for: CGPoint(x: -50, y: -35), atScale: 2, retaining: leading)
+        let disabled = CanvasSnap(artboard: board, moving: [moving], settings: ArtboardAids())
+            .placement(for: CGPoint(x: -25, y: -20), atScale: 2)
+        return leading.move == CGPoint(x: -30, y: -25)
+            && leading.horizontal?.isArtboardEdge == true && leading.vertical?.isArtboardEdge == true
+            && trailing.move == CGPoint(x: 130, y: 75)
+            && trailing.horizontal?.isArtboardEdge == true && trailing.vertical?.isArtboardEdge == true
+            && centered.move == CGPoint(x: 50, y: 25)
+            && pastEdge.x == nil && pastEdge.y == nil
+            && disabled.x == nil && disabled.y == nil && disabled.move == CGPoint(x: -25, y: -20)
     }
 
     @MainActor

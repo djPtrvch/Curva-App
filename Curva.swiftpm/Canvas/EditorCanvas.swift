@@ -14,6 +14,7 @@ enum CanvasGestureEdit {
     case addPath(CanvasObject, artboardID: UUID)
     case move([CanvasObject], focus: UUID)
     case transform(CanvasObject)
+    case crop(original: CanvasObject, bounds: RasterCrop)
     case warp(original: CanvasObject, replacement: CanvasObject)
     case guides(artboardID: UUID, aids: ArtboardAids)
 }
@@ -43,6 +44,7 @@ struct EditorCanvas: UIViewRepresentable {
     let selectedNodeIndex: Int?
     let pickNode: (Int) -> Void
     let commitGesture: CanvasGestureHandler
+    let cropLayerID: UUID?
 
     func makeUIView(context: Context) -> CanvasSurface {
         CanvasSurface()
@@ -57,7 +59,7 @@ struct EditorCanvas: UIViewRepresentable {
             showStrokeWidthPreview: showStrokeWidthPreview,
             penNodes: penNodes, appendPenNode: appendPenNode,
             closePen: closePen, selectedNodeIndex: selectedNodeIndex,
-            pickNode: pickNode, commitGesture: commitGesture
+            pickNode: pickNode, commitGesture: commitGesture, cropLayerID: cropLayerID
         )
     }
 }
@@ -68,6 +70,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         case marquee(CGPoint)
         case gradient(CanvasObject, GradientHandle, gripOffset: CGFloat)
         case transform(ShapeHandles, ShapeHandle)
+        case crop(RasterCropHandles, RasterCropHandles.Handle)
         case guide(ArtboardGuide)
         case pen(CGPoint)
         case freehand(ShapeStroke)
@@ -93,6 +96,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private var scope: UUID?
     private var selectingMultiple = false
     private var editingGradient = false
+    private var cropLayerID: UUID?
     private var gradientInteraction: ((Bool) -> Void)?
     private var previewGradient: ((CanvasObject) -> Void)?
     private var images: [UUID: CGImage] = [:]
@@ -172,12 +176,14 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         pathMode: PathEditMode, drawingStroke: ShapeStroke, eraserDiameter: Double,
         showStrokeWidthPreview: Bool, penNodes: [PathNode],
         appendPenNode: @escaping (PathNode) -> Void, closePen: @escaping () -> Void,
-        selectedNodeIndex: Int?, pickNode: @escaping (Int) -> Void, commitGesture: @escaping CanvasGestureHandler
+        selectedNodeIndex: Int?, pickNode: @escaping (Int) -> Void, commitGesture: @escaping CanvasGestureHandler,
+        cropLayerID: UUID? = nil
     ) {
         let changedBoard = self.artboard?.id != artboard.id
         let reset = changedBoard || self.zoom != zoom
             || self.artboard?.width != artboard.width || self.artboard?.height != artboard.height
         let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple
+            || self.cropLayerID != cropLayerID
         let changedGradient = self.editingGradient != editingGradient
         let redraw = self.artboard != artboard || self.selection != selection || reset || changedMode || changedGradient
             || self.showStrokeWidthPreview != showStrokeWidthPreview
@@ -209,6 +215,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         self.scope = scope
         self.selectingMultiple = selectingMultiple
         self.editingGradient = editingGradient
+        self.cropLayerID = cropLayerID
+        if cropLayerID != nil { accessibilityHint = "Drag a corner or edge of the crop frame to trim or restore the image." }
         self.gradientInteraction = gradientInteraction
         self.previewGradient = previewGradient
         self.images = images
@@ -252,13 +260,18 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             images[reference.id]
         }
         context.clip(to: page)
-        if let aids = previewAids ?? artboard.aids {
-            CanvasAidOverlay.draw(aids, on: page, viewport: viewport, viewBounds: bounds,
-                                  snap: snapResult, in: context)
-        }
-
         let hierarchy = LayerHierarchy(artboard.objects)
         let rows = hierarchy.rows()
+        let crop = cropHandles(in: rows)
+        if let crop, let reference = crop.object.raster, reference.crop != RasterCrop(),
+           let image = images[reference.id] {
+            let adjusted = try? RasterAdjustmentRenderer.render(image, reference: reference)
+            crop.drawDiscardedArea(adjusted ?? image, in: context)
+        }
+        if let aids = previewAids ?? artboard.aids {
+            CanvasAidOverlay.draw(aids, on: page, viewport: viewport, viewBounds: bounds, in: context)
+        }
+
         let shapeHandles = shapeHandles(in: rows)
         if pathMode == .pen { drawPenDraft(in: context) }
         if case .freehand(let stroke)? = drag {
@@ -281,7 +294,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
         let pathHandles = nodeHandles(in: rows)
         pathHandles?.draw(in: context, scale: viewport.scale, selectedIndex: selectedNodeIndex)
-        for id in selection where pathMode != .pen && pathMode != .eraser && pathMode != .warp && !pathMode.drawsFreehand && id != shapeHandles?.object.id && id != pathHandles?.object.id {
+        for id in selection where cropLayerID == nil && pathMode != .pen && pathMode != .eraser && pathMode != .warp && !pathMode.drawsFreehand && id != shapeHandles?.object.id && id != pathHandles?.object.id {
             if let bounds = selectionBounds(for: id, hierarchy: hierarchy, rows: rows) {
                 context.setStrokeColor(CurvaTheme.selectionGray.cgColor)
                 context.setLineWidth(1 / viewport.scale)
@@ -293,13 +306,17 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
         context.restoreGState()
         shapeHandles?.draw(in: context)
+        if let snapResult {
+            CanvasAidOverlay.drawSnap(snapResult, on: page, viewport: viewport, viewBounds: bounds, in: context)
+        }
+        crop?.draw(in: context)
         if pathMode == .warp {
             let activePreview: PathWarp? = selection.first.flatMap { id in
                 previews[id] == nil ? nil : warpPreview
             }
             if let cage = activePreview ?? warpCage(in: rows)?.cage { drawWarp(cage, in: context) }
         }
-        if artboard.aids?.showRulers == true {
+        if artboard.aids?.rulersVisible ?? true {
             CanvasRulers.draw(viewport: viewport, viewBounds: bounds, page: page, in: context)
         }
         guideHandles?.draw(in: context)
@@ -385,8 +402,16 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         context.strokeEllipse(in: circle)
     }
 
+    private func cropHandles(in rows: [LayerRow], usePreview: Bool = true) -> RasterCropHandles? {
+        guard let cropLayerID, selection.contains(cropLayerID),
+              let row = rows.first(where: { $0.id == cropLayerID }),
+              !row.hidden, !row.locked, row.object.raster != nil else { return nil }
+        let object = (usePreview ? previews[cropLayerID] : nil) ?? row.object
+        return RasterCropHandles(object: object, viewport: viewport)
+    }
+
     private func shapeHandles(in rows: [LayerRow]) -> ShapeHandles? {
-        guard pathMode == .select, !selectingMultiple,
+        guard pathMode == .select, cropLayerID == nil, !selectingMultiple,
               selection.count == 1, let id = selection.first, id != scope,
               let selected = rows.first(where: { $0.id == id }), !selected.hidden, !selected.locked,
               selected.object.kind != .group else { return nil }
@@ -661,7 +686,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
 
     @objc private func tapCanvas(_ gesture: UITapGestureRecognizer) {
         guard canEdit, pendingGestureID == nil else { return }
-        guard !pathMode.drawsFreehand, pathMode != .knife, pathMode != .warp else { return }
+        guard cropLayerID == nil, !pathMode.drawsFreehand, pathMode != .knife, pathMode != .warp else { return }
         let location = gesture.location(in: self)
         if pathMode == .eraser {
             guard let artboard, navigationSample == nil else { return }
@@ -700,10 +725,10 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             if case .marquee? = drag { finishDrag() }
             guard drag == nil else { return }
             drag = .transform(handles, handle)
-            updateDrag(delta: gesture.translation, equalSides: gesture.equalSides)
+            updateDrag(delta: gesture.translation, constrainSize: gesture.constrainSize)
         case .changed, .ended:
             guard case .transform(let handles, .resize)? = drag else { return }
-            updateDrag(delta: gesture.translation, equalSides: gesture.equalSides)
+            updateDrag(delta: gesture.translation, constrainSize: gesture.constrainSize)
             if gesture.state == .ended {
                 if let edited = previews[handles.object.id], edited != handles.object {
                     submit(.transform(edited))
@@ -725,7 +750,12 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             let location = gesture.location(in: self)
             let start = singlePanStart ?? CGPoint(x: location.x - delta.x, y: location.y - delta.y)
             singlePanStart = nil
-            if pathMode == .pen {
+            if cropLayerID != nil {
+                guard let artboard,
+                      let handles = cropHandles(in: LayerHierarchy(artboard.objects).rows(), usePreview: false),
+                      let handle = handles.target(at: start) else { return }
+                drag = .crop(handles, handle)
+            } else if pathMode == .pen {
                 guard let artboard else { return }
                 let point = viewport.documentPoint(at: start)
                 guard CGRect(origin: .zero, size: artboardSize(artboard)).contains(point) else { return }
@@ -799,6 +829,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                     let eraser = VectorEraser(centerline: freehandStroke.preview, firstPoint: first, diameter: width)
                     submit(.erase(eraser, artboardID: artboard.id, scope: scope))
                 }
+            case .crop(let handles, _):
+                let original = handles.object
+                if let crop = previews[original.id]?.raster?.crop, crop != original.raster?.crop {
+                    submit(.crop(original: original, bounds: crop))
+                }
             case .node(let handles, _):
                 if let edited = previews[handles.object.id], edited != handles.object {
                     submit(.transform(edited))
@@ -869,7 +904,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private var canHoldMarquee: Bool {
-        pathMode == .select && !selectingMultiple
+        cropLayerID == nil && pathMode == .select && !selectingMultiple
     }
 
     private func recordFreehand(at location: CGPoint, final: Bool = false) {
@@ -893,7 +928,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func updateDrag(delta: CGPoint, equalSides: Bool = false) {
+    private func updateDrag(delta: CGPoint, constrainSize: Bool = false) {
         switch drag {
         case .pen(let anchor):
             penPreview = PathNode(anchor: anchor,
@@ -925,9 +960,26 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                 previews = Dictionary(uniqueKeysWithValues: translated.map { ($0.id, $0) })
                 snapResult = snapped
             }
+        case .crop(let handles, let handle):
+            let original = handles.object
+            if let crop = handles.crop(moving: handle, by: delta),
+               let changed = original.cropped(to: crop), changed != original {
+                previews = [changed.id: changed]
+            } else {
+                previews.removeValue(forKey: original.id)
+            }
         case .transform(let handles, let handle):
-            let changed = handles.editing(handle, by: delta, equalSides: equalSides)
-            previews = [changed.id: changed]
+            let changed = handles.editing(handle, by: delta, constrainSize: constrainSize)
+            if case .resize = handle, let artboard, artboard.aids?.snapToArtboard == true {
+                let resized = ShapeHandles(object: changed, viewport: viewport)
+                let snapped = resized.snappingResize(handle, to: artboardSize(artboard),
+                                                     constrainSize: constrainSize, retaining: snapResult)
+                previews = [changed.id: snapped.object]
+                snapResult = snapped.snap
+            } else {
+                previews = [changed.id: changed]
+                snapResult = nil
+            }
         case .gradient(let object, let handle, _):
             guard var style = object.style else { return }
             let geometry = GradientGeometry(frame: object.localFrame, value: style.gradient)
@@ -993,6 +1045,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                     && object.uniformCornerRadius == preview.uniformCornerRadius
                     && object.polygon == preview.polygon
                     && object.vectorPath == preview.vectorPath
+                    && object.raster?.crop == preview.raster?.crop
             }) else { return }
         }
         pendingGestureID = nil
@@ -1045,11 +1098,16 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         }
         if gestureRecognizer === singlePan {
             let point = touch.location(in: self)
-            guard resizeTarget(at: point) == nil else { return false }
+            if cropLayerID != nil {
+                guard let artboard, let handles = cropHandles(in: LayerHierarchy(artboard.objects).rows()),
+                      handles.target(at: point) != nil else { return false }
+            } else if resizeTarget(at: point) != nil {
+                return false
+            }
             singlePanStart = point
         }
         guard gestureRecognizer === doubleTap else { return true }
-        guard canEdit, pendingGestureID == nil else { return false }
+        guard canEdit, pendingGestureID == nil, cropLayerID == nil else { return false }
         let location = touch.location(in: self)
         switch pathMode {
         case .select:
