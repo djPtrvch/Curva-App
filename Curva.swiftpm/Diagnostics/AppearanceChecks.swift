@@ -13,6 +13,62 @@ enum AppearanceChecks {
     private static let backdrop = RGBA(red: 0.64, green: 0.28, blue: 0.76, alpha: 0.60)
     private static let foreground = RGBA(red: 0.21, green: 0.83, blue: 0.35, alpha: 0.80)
 
+    static func textAppearance() -> ProbeResult {
+        let name = "Text gradient, stroke and emoji"
+        do {
+            let red = RGBA(red: 1, green: 0, blue: 0, alpha: 1)
+            let blue = RGBA(red: 0, green: 0, blue: 1, alpha: 1)
+            let green = RGBA(red: 0, green: 1, blue: 0, alpha: 1)
+            let gradient = ShapeGradient(customFirst: red, customLast: blue)
+            var text = CanvasObject(kind: .text, x: 20, y: 16, width: 200, height: 85)
+            text.text = TextSettings(content: "MMMM", size: 48)
+            text.style = LayerStyle(fill: .linear, gradient: gradient,
+                                    stroke: ShapeStroke(width: 4, placement: .outside, customColor: green))
+            var emoji = CanvasObject(kind: .text, x: 20, y: 104, width: 100, height: 80)
+            emoji.text = TextSettings(content: "🙂", size: 48)
+            var board = Artboard(id: UUID(), width: 240, height: 192)
+            board.objects = [text, emoji]
+            let plainEmoji = try render(board)
+            emoji.style = LayerStyle(fill: .radial, gradient: gradient)
+            board.objects = [text, emoji]
+            let styled = try render(board)
+
+            var redInk = false
+            var blueInk = false
+            var strokeInk = false
+            for y in stride(from: 22, to: 73, by: 4) {
+                for x in stride(from: 20, to: 205, by: 4) {
+                    let pixel = try RasterChecks.pixel(in: styled, x: x, y: y)
+                    guard pixel[3] > 230 else { continue }
+                    redInk = redInk || Int(pixel[0]) > Int(pixel[2]) + 25
+                    blueInk = blueInk || Int(pixel[2]) > Int(pixel[0]) + 25
+                    strokeInk = strokeInk || pixel[1] > 230
+                }
+            }
+
+            var nativeInk = false
+            var emojiMatches = true
+            for y in stride(from: 112, to: 165, by: 5) {
+                for x in stride(from: 24, to: 76, by: 5) {
+                    let original = try RasterChecks.pixel(in: plainEmoji, x: x, y: y)
+                    let actual = try RasterChecks.pixel(in: styled, x: x, y: y)
+                    nativeInk = nativeInk || (original[3] > 230 && original[0] > original[2])
+                    emojiMatches = emojiMatches && zip(original, actual).allSatisfy {
+                        abs(Int($0.0) - Int($0.1)) <= 2
+                    }
+                }
+            }
+            let packed = try JSONEncoder().encode(board)
+            let restored = try JSONDecoder().decode(Artboard.self, from: packed)
+            let converted = try text.outlinedText()
+            let retainedStyle = restored == board && converted.style == text.style
+            return ProbeResult(name, redInk && blueInk && strokeInk && nativeInk && emojiMatches && retainedStyle,
+                               "Gradient ends: \(redInk && blueInk). Stroke: \(strokeInk). Native emoji: \(nativeInk && emojiMatches). Saved and converted appearance: \(retainedStyle).")
+        } catch {
+            return ProbeResult(name, false, error.localizedDescription)
+        }
+    }
+
     static func blends() -> ProbeResult {
         do {
             var board = Artboard(id: UUID(), width: modes.count * 16, height: 12)

@@ -60,6 +60,7 @@ struct CanvasObject: Codable, Equatable, Identifiable, Sendable {
     var uniformCornerRadius: Double?
     var polygon: PolygonSettings?
     var vectorPath: VectorPath?
+    var isStrokeOutline: Bool?
 
     var isOpenPath: Bool { kind == .line || vectorPath?.closed == false }
 

@@ -22,6 +22,10 @@ enum LiveInspectorChecks {
             var final = first
             final.width = 650
             final.text?.content = ""
+            final.text?.fontFamily = "Georgia"
+            final.text?.fontPostScriptName = "Georgia"
+            final.text?.letterSpacing = -1.5
+            final.text?.lineSpacing = 8.5
             final.style = LayerStyle(opacity: 0.42)
             let latest = LiveLayerEdit(artboardID: boardID, object: final)
             let storedDuringPreview = try await store.open(empty.id)
@@ -52,7 +56,7 @@ enum LiveInspectorChecks {
             let passed = undone.document.artboards[0].objects == [original] && redone.document.artboards[0].objects == [final]
             return ProbeResult(
                 "Live inspector", passed,
-                "Intermediate previews left the stored revision intact. The final edit, including empty text, reopened and round-tripped through undo and redo snapshots."
+                "Intermediate previews left the stored revision intact. Empty text, font identity, and spacing reopened and round-tripped through undo and redo snapshots."
             )
         } catch {
             return ProbeResult("Live inspector", false, error.localizedDescription)

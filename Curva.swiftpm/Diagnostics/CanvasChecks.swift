@@ -28,6 +28,23 @@ enum CanvasChecks {
         )
     }
 
+    static func selectionHits() -> ProbeResult {
+        let filled = CanvasObject(kind: .rectangle, x: 40, y: 40, width: 100, height: 80)
+        var line = CanvasObject(kind: .line, x: 30, y: 30, width: 100, height: 100)
+        line.style = LayerStyle(fill: .none, stroke: ShapeStroke(width: 2))
+        var oval = CanvasObject(kind: .ellipse, x: 170, y: 40, width: 80, height: 80)
+        oval.style = LayerStyle(fill: .none, stroke: ShapeStroke(width: 2))
+        let hierarchy = LayerHierarchy([filled, line, oval])
+        let exactBeforeNearby = hierarchy.canvasObject(at: CGPoint(x: 70, y: 74), in: nil, tolerance: 10)?.id == filled.id
+        let frontStroke = hierarchy.canvasObject(at: CGPoint(x: 55, y: 55), in: nil, tolerance: 10)?.id == line.id
+        let fillEdge = hierarchy.canvasObject(at: CGPoint(x: 147, y: 70), in: nil, tolerance: 10)?.id == filled.id
+        let emptyInterior = hierarchy.canvasObject(at: CGPoint(x: 210, y: 80), in: nil, tolerance: 10)?.id == oval.id
+        let beyondOval = hierarchy.canvasObject(at: CGPoint(x: 245, y: 43), in: nil, tolerance: 0) == nil
+        let passed = exactBeforeNearby && frontStroke && fillEdge && emptyInterior && beyondOval
+        return ProbeResult("Canvas object selection", passed,
+                           "Exact fill before nearby stroke: \(exactBeforeNearby). Front stroke: \(frontStroke). Fill edge: \(fillEdge). Unfilled interior and oval boundary: \(emptyInterior && beyondOval).")
+    }
+
     private static func checksPanBounds() -> Bool {
         let board = CGSize(width: 1000, height: 300)
         let view = CGSize(width: 800, height: 600)

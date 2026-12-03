@@ -4,7 +4,7 @@ enum ProfiledStroke {
     static func outline(for path: CGPath, stroke: ShapeStroke) -> CGPath? {
         guard stroke.needsOutline, stroke.width > 0 else { return nil }
 
-        let points = sample(path, tolerance: max(0.25, CGFloat(stroke.width) / 32))
+        let points = path.sampledOpenContour(tolerance: max(0.25, CGFloat(stroke.width) / 32))
         let lengths = zip(points, points.dropFirst()).map { magnitude(vector(from: $0.0, to: $0.1)) }
         let length = lengths.reduce(0, +)
         guard length > 0 else { return nil }
@@ -150,42 +150,6 @@ enum ProfiledStroke {
         // Keep overlapping pieces in the same winding direction.
         path.addLines(between: area > 0 ? points : Array(points.reversed()))
         path.closeSubpath()
-    }
-
-    private static func sample(_ path: CGPath, tolerance: CGFloat) -> [CGPoint] {
-        var points: [CGPoint] = []
-        func append(_ point: CGPoint) {
-            if points.last != point { points.append(point) }
-        }
-        func addCurve(_ start: CGPoint, _ a: CGPoint, _ b: CGPoint, _ end: CGPoint) {
-            let polygonLength = magnitude(vector(from: start, to: a)) + magnitude(vector(from: a, to: b))
-                + magnitude(vector(from: b, to: end))
-            let chord = magnitude(vector(from: start, to: end))
-            let detail = min(CGFloat(48), sqrt(max(0, polygonLength - chord) / tolerance) * 4)
-            let steps = max(2, Int(ceil(detail)))
-            for index in 1...steps {
-                let t = CGFloat(index) / CGFloat(steps)
-                let u = 1 - t
-                let weights = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
-                let x = start.x * weights.0 + a.x * weights.1 + b.x * weights.2 + end.x * weights.3
-                let y = start.y * weights.0 + a.y * weights.1 + b.y * weights.2 + end.y * weights.3
-                append(CGPoint(x: x, y: y))
-            }
-        }
-        path.applyWithBlock { pointer in
-            let element = pointer.pointee
-            switch element.type {
-            case .moveToPoint, .addLineToPoint:
-                append(element.points[0])
-            case .addCurveToPoint:
-                if let start = points.last {
-                    addCurve(start, element.points[0], element.points[1], element.points[2])
-                }
-            default:
-                break
-            }
-        }
-        return points
     }
 
     private static func vector(from start: CGPoint, to end: CGPoint) -> CGPoint {

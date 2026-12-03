@@ -43,7 +43,8 @@ struct VectorEraser {
         let pad: CGFloat
         if style.fill == .none {
             guard style.stroke.width > 0 else { return nil }
-            fill = strokeOutline(style.stroke, path: source)
+            let rim = object.strokeCenterline(for: source, placement: style.stroke.placement)
+            fill = strokeOutline(style.stroke, path: source, centerline: rim)
             style.customFill = style.stroke.customColor ?? style.stroke.color.rgba
             style.fill = .solid
             style.stroke = ShapeStroke()
@@ -76,8 +77,8 @@ struct VectorEraser {
         return centerline.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 4)
     }
 
-    private func strokeOutline(_ stroke: ShapeStroke, path: CGPath) -> CGPath {
-        if let outline = stroke.placedOutline(for: path) { return outline }
+    private func strokeOutline(_ stroke: ShapeStroke, path: CGPath, centerline: CGPath) -> CGPath {
+        if let outline = stroke.placedOutline(for: path, centerline: centerline) { return outline }
         let center = stroke.dash > 0 ? path.copy(dashingWithPhase: 0, lengths: stroke.safeDashLengths) : path
         return center.copy(strokingWithWidth: CGFloat(stroke.width), lineCap: stroke.cgCap,
                            lineJoin: stroke.cgJoin, miterLimit: ShapeStroke.miterLimit)

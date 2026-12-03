@@ -3,6 +3,7 @@ import SwiftUI
 
 enum CanvasEdit {
     case add(ShapeKind)
+    case addTextFromShape(UUID)
     case replace(CanvasObject)
     case duplicate
     case delete
@@ -13,7 +14,7 @@ enum CanvasEdit {
     case boolean(BooleanOperation, Set<UUID>, onSaved: () -> Void)
     case canvasAids(ArtboardAids)
     case align(Set<UUID>, CanvasAlignment, AlignmentReference, UUID?)
-    case move(UUID, LayerPlacement)
+    case move(UUID, LayerPlacement, artboardID: UUID)
     case layerVisibility(UUID)
     case layerLock(UUID)
     case renameLayer(UUID, String)
@@ -43,6 +44,8 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     let commitGesture: CanvasGestureHandler
     private enum Panel: String { case layers = "Layers", inspector = "Inspector" }
     @State private var panel: Panel?
+    @State private var fontPickerLayerID: UUID?
+    @State private var textOutlineMessage: String?
     @State private var collapsedGroups: Set<UUID> = []
     @State private var selectingMultiple = false
     @State private var selectedNodeIndex: Int?
@@ -106,8 +109,16 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             }
         }
         .onChange(of: artboard.id) { _, _ in
+            fontPickerLayerID = nil
             setPathMode(.select)
         }
+        .onChange(of: panel) { _, _ in fontPickerLayerID = nil }
+        .onChange(of: selectingMultiple) { _, _ in fontPickerLayerID = nil }
+        .onChange(of: selected?.id) { _, _ in
+            fontPickerLayerID = nil
+            textOutlineMessage = nil
+        }
+        .onChange(of: selected?.text) { _, _ in textOutlineMessage = nil }
         .onChange(of: artboard.objects.map(\.id)) { _, ids in
             marked.formIntersection(ids)
             if let groupScope, !ids.contains(groupScope) { self.groupScope = nil }
@@ -640,7 +651,12 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     }
 
     private var inspector: some View {
-        ScrollView {
+        let fontLayer: CanvasObject? = selected.flatMap { layer in
+            guard !selectingMultiple, layer.id == fontPickerLayerID, layer.text != nil,
+                  !hierarchy.isLocked(layer.id) else { return nil }
+            return layer
+        }
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if selectingMultiple, !marked.isEmpty {
                     InspectorHeading(title: "\(marked.count) selected", symbol: "square.dashed", main: true)
@@ -660,6 +676,50 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             .padding(.vertical, 12)
         }
         .scrollDismissesKeyboard(.interactively)
+        .allowsHitTesting(fontLayer == nil)
+        .accessibilityHidden(fontLayer != nil)
+        .overlay {
+            if let fontLayer {
+                inspectorFontPicker(for: fontLayer)
+            }
+        }
+    }
+
+    private func inspectorFontPicker(for layer: CanvasObject) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                InspectorHeading(title: "Typeface", symbol: "textformat", main: true)
+                Spacer()
+                Button("Close Typeface", systemImage: "xmark") {
+                    fontPickerLayerID = nil
+                }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.leading, 8)
+            Divider()
+            TextFontPicker { family, postScriptName in
+                guard !busy, fontPickerLayerID == layer.id, var settings = layer.text else { return }
+                var updated = layer
+                settings.fontFamily = family
+                settings.fontPostScriptName = postScriptName
+                updated.text = settings
+                fontPickerLayerID = nil
+                preview(updated)
+            } cancel: {
+                fontPickerLayerID = nil
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(!busy)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipped()
     }
 
     @ViewBuilder
@@ -682,14 +742,49 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                     .disabled(busy || editingLocked)
             }
             Divider()
+            if let placement = TextPlacement(source: selected),
+               hierarchy.rows().first(where: { $0.id == selected.id })?.hidden == false {
+                Button(placement.title, systemImage: "textformat") {
+                    edit(.addTextFromShape(selected.id))
+                }
+                .buttonStyle(InspectorButtonStyle())
+                .disabled(busy || editingLocked)
+            }
             if let settings = selected.text {
-                TextInspector(settings: settings, interaction: { interaction(.text, $0) }) { updated in
+                TextInspector(settings: settings, interaction: { interaction(.text, $0) }, openFonts: {
+                    fontPickerLayerID = selected.id
+                }) { updated in
                     var layer = selected
                     layer.text = updated
                     preview(layer)
                 }
                 .id(selected.id)
                 .disabled(busy || editingLocked)
+                if settings.baseline != nil {
+                    Button("Reverse Path Direction", systemImage: "arrow.left.arrow.right") {
+                        var layer = selected
+                        layer.text?.reversedBaseline = settings.reversedBaseline == true ? nil : true
+                        edit(.replace(layer))
+                    }
+                    .buttonStyle(InspectorButtonStyle())
+                    .disabled(busy || editingLocked)
+                }
+                Button("Convert Text to Path", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                    do {
+                        let outlined = try selected.outlinedText()
+                        textOutlineMessage = nil
+                        setPathMode(.select)
+                        edit(.replace(outlined))
+                    } catch {
+                        textOutlineMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(InspectorButtonStyle())
+                .disabled(busy || editingLocked || settings.content.isEmpty)
+                if let textOutlineMessage {
+                    Text(textOutlineMessage)
+                        .foregroundStyle(.secondary)
+                }
                 Divider()
             }
             if selected.raster != nil {

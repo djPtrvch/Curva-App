@@ -8,9 +8,53 @@ enum StrokeOutlineChecks {
             try checkPlacement()
             try checkDashAndMarkers()
             try checkFilledLayer()
-            return ProbeResult(name, true, "Three placements, dashes, brush profile and ring, retained fill, shared opacity, and reopen.")
+            try checkSecondaryStroke()
+            return ProbeResult(name, true, "Three placements, dashes, brush profile, single-rim secondary stroke, shared opacity, and reopen.")
         } catch {
             return ProbeResult(name, false, error.localizedDescription)
+        }
+    }
+
+    private static func checkSecondaryStroke() throws {
+        var source = CanvasObject(kind: .rectangle, x: 40, y: 40, width: 100, height: 60)
+        source.style = LayerStyle(stroke: ShapeStroke(width: 8))
+        var board = Artboard(id: UUID(), width: 200, height: 150)
+        board.objects = [source]
+        guard let id = board.outlineStroke(source.id),
+              var band = board.objects.first(where: { $0.id == id }), band.isStrokeOutline == true else {
+            throw Failure("Could not create a named stroke outline.")
+        }
+
+        let points = [
+            CGPoint(x: 35.5, y: 70.5), CGPoint(x: 36.5, y: 70.5),
+            CGPoint(x: 43.5, y: 70.5), CGPoint(x: 44.5, y: 70.5)
+        ]
+        let cases: [(StrokePlacement, [Bool])] = [
+            (.inside, [false, false, true, false]),
+            (.outside, [true, false, false, false]),
+            (.center, [true, true, true, true])
+        ]
+        let blue = RGBA(red: 0, green: 0, blue: 1, alpha: 1)
+        let red = RGBA(red: 1, green: 0, blue: 0, alpha: 1)
+        // Emulate a saved outline from before the provenance flag was added.
+        band.isStrokeOutline = nil
+        for (placement, expected) in cases {
+            band.style = LayerStyle(stroke: ShapeStroke(width: 2, placement: placement, customColor: blue),
+                                    customFill: red)
+            board.objects = [band]
+            let actual = points.map { point in
+                (SceneRenderer.sample(board, at: point, images: [:])?.blue ?? 0) > 0.8
+            }
+            guard actual == expected else {
+                throw Failure("The \(placement.rawValue) secondary stroke painted the wrong rim.")
+            }
+            if placement != .center {
+                let ink = band.strokeCenterline(for: band.documentPath, placement: placement)
+                let area = band.style?.stroke.placedOutline(for: band.documentPath, centerline: ink)
+                guard points.map({ area?.contains($0) == true }) == expected else {
+                    throw Failure("The \(placement.rawValue) rim geometry differs from the renderer.")
+                }
+            }
         }
     }
 

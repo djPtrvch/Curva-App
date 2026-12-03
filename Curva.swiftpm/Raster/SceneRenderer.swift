@@ -108,7 +108,7 @@ enum SceneRenderer {
                     drawImage(bitmap, object: object, crop: reference.crop, in: target)
                 }
             } else if let text = object.text {
-                TextRenderer.draw(text, object: object, in: target)
+                drawText(text, object: object, style: style, in: target)
             } else {
                 drawShape(object, style: style, in: target)
             }
@@ -162,6 +162,52 @@ enum SceneRenderer {
         return bounds
     }
 
+    private static func drawText(
+        _ settings: TextSettings, object: CanvasObject, style: LayerStyle, in context: CGContext
+    ) {
+        let gradient = style.fill.gradientFill
+        let hasStroke = style.stroke.width > 0
+        if !gradient && !hasStroke {
+            if style.fill == .solid { TextRenderer.draw(settings, object: object, in: context) }
+            return
+        }
+
+        let ink = TextRenderer.glyphInk(settings, object: object)
+        var transform = object.documentTransform
+        let frame = object.localFrame
+        if style.fill != .none {
+            context.saveGState()
+            if gradient {
+                context.addPath(CGPath(rect: frame, transform: &transform))
+                context.clip()
+                if let path = settings.container?.path(in: frame).copy(using: &transform) {
+                    context.addPath(path)
+                    context.clip(using: .evenOdd)
+                }
+                if !ink.path.isEmpty {
+                    drawGradient(style.gradient, mode: style.fill, object: object, path: ink.path, in: context)
+                }
+                ink.drawNativeGlyphs(in: context)
+            } else {
+                TextRenderer.draw(settings, object: object, in: context)
+            }
+            context.restoreGState()
+        }
+        guard hasStroke, !ink.path.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let path = settings.container?.path(in: frame).copy(using: &transform) {
+            context.addPath(path)
+            context.clip(using: .evenOdd)
+        } else {
+            let margin = CGFloat(style.stroke.width) * ShapeStroke.miterLimit
+            let padded = frame.insetBy(dx: -margin, dy: -margin)
+            context.addPath(CGPath(rect: padded, transform: &transform))
+            context.clip()
+        }
+        drawStroke(style.stroke, path: ink.path, closed: true, in: context)
+    }
+
     private static func drawShape(_ object: CanvasObject, style: LayerStyle, in context: CGContext) {
         let path = object.documentPath
         if !object.isOpenPath {
@@ -176,9 +222,11 @@ enum SceneRenderer {
                 break
             }
         }
+        guard style.stroke.width > 0 else { return }
         let markers = object.strokeMarkers(for: style.stroke)
         if markers.isEmpty {
-            drawStroke(style.stroke, path: path, closed: !object.isOpenPath, in: context)
+            let centerline = object.strokeCenterline(for: path, placement: style.stroke.placement)
+            drawStroke(style.stroke, path: path, closed: !object.isOpenPath, in: context, centerline: centerline)
         } else {
             drawMarkedStroke(style.stroke, path: path, markers: markers, in: context)
         }
@@ -258,16 +306,11 @@ enum SceneRenderer {
     }
 
     static func drawStroke(
-        _ stroke: ShapeStroke, path: CGPath, closed: Bool, in context: CGContext, ink: CGColor? = nil
+        _ stroke: ShapeStroke, path: CGPath, closed: Bool, in context: CGContext,
+        ink: CGColor? = nil, centerline: CGPath? = nil
     ) {
         guard stroke.width > 0 else { return }
         let color = ink ?? stroke.customColor?.cgColor ?? stroke.color.cgColor
-        if closed, let outline = stroke.placedOutline(for: path) {
-            context.addPath(outline)
-            context.setFillColor(color)
-            context.fillPath()
-            return
-        }
 
         if !closed, let outline = ProfiledStroke.outline(for: path, stroke: stroke) {
             context.saveGState()
@@ -285,9 +328,25 @@ enum SceneRenderer {
             return
         }
 
-        context.addPath(path)
+        context.saveGState()
+        defer { context.restoreGState() }
+        let placement = closed ? (stroke.placement ?? .center) : .center
+        let width = CGFloat(stroke.width)
+        if placement == .inside {
+            context.addPath(path)
+            context.clip(using: .winding)
+        } else if placement == .outside {
+            let margin = width * ShapeStroke.miterLimit + 1
+            let bounds = path.boundingBoxOfPath.insetBy(dx: -margin, dy: -margin)
+            guard !bounds.isNull, !bounds.isEmpty else { return }
+            context.addRect(bounds)
+            context.addPath(path.normalized(using: .winding))
+            context.clip(using: .evenOdd)
+        }
+
+        context.addPath(centerline ?? path)
         context.setStrokeColor(color)
-        context.setLineWidth(CGFloat(stroke.width))
+        context.setLineWidth(placement == .center ? width : width * 2)
         context.setLineCap(stroke.cgCap)
         context.setLineJoin(stroke.cgJoin)
         context.setMiterLimit(ShapeStroke.miterLimit)

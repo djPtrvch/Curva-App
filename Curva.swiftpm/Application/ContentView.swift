@@ -563,8 +563,18 @@ struct ContentView: View {
             finishLiveEdit { previewLayer(object) }
             return
         }
-        guard object != (liveEdit?.object ?? original) else { return }
-        liveEdit = object == original ? nil : LiveLayerEdit(artboardID: board.id, object: object)
+        let displayed = liveEdit?.object ?? original
+        var updated = object
+        if let size = object.text?.size, let originalSize = original.text?.size, size != displayed.text?.size,
+           object.text?.baseline == nil, object.text?.container == nil {
+            updated.x = original.x
+            updated.y = original.y
+            updated.width = original.width
+            updated.height = original.height
+            updated = TextRenderer.expandedFrame(for: updated, from: originalSize) ?? updated
+        }
+        guard updated != displayed else { return }
+        liveEdit = updated == original ? nil : LiveLayerEdit(artboardID: board.id, object: updated)
     }
 
     private func finishLiveEdit(then action: @escaping () -> Void = {}) {
@@ -677,8 +687,8 @@ struct ContentView: View {
                 self.error = error.localizedDescription
             }
             return
-        } else if case .move(let id, let placement) = edit {
-            guard workspace.moveLayer(id, to: placement) else { return }
+        } else if case .move(let id, let placement, let artboardID) = edit {
+            guard workspace.id == artboardID, workspace.moveLayer(id, to: placement) else { return }
             nextSelection = id
         } else if case .revealAll = edit {
             for index in workspace.objects.indices { workspace.objects[index].hidden = false }
@@ -700,6 +710,12 @@ struct ContentView: View {
             if kind == .text {
                 object.color = .graphite
                 object.text = TextSettings(size: min(140, max(6, min(width, height) * 0.22)))
+            } else if kind != .group {
+                let yellow = RGBA(red: 1, green: 0.8, blue: 0.16, alpha: 1)
+                var appearance = LayerStyle.fallback(for: object)
+                if kind == .line { appearance.stroke.customColor = yellow }
+                else { appearance.customFill = yellow }
+                object.style = appearance
             }
             workspace.objects.append(object)
             guard LayerHierarchy(workspace.objects).rows().count == workspace.objects.count else { return }
@@ -707,6 +723,7 @@ struct ContentView: View {
         } else {
             let editedID: UUID?
             switch edit {
+            case .addTextFromShape(let id): editedID = id
             case .replace(let replacement): editedID = replacement.id
             case .layerVisibility(let id), .layerLock(let id), .renameLayer(let id, _): editedID = id
             default: editedID = selection
@@ -725,6 +742,17 @@ struct ContentView: View {
             switch edit {
             case .add, .group, .boolean, .move, .deleteLayers, .revealAll, .unlockAll, .canvasAids, .align:
                 return
+            case .addTextFromShape:
+                guard hierarchy.rows().first(where: { $0.id == object.id })?.hidden == false,
+                      let placement = TextPlacement(source: object),
+                      let textLayer = placement.makeLayer(from: object) else { return }
+                workspace.objects.insert(textLayer, at: index + 1)
+                document.artboards[boardIndex] = workspace
+                apply(.change(document, textLayer.id), then: {
+                    penDraft = PenDraft()
+                    pathMode = .select
+                })
+                return
             case .replace(let replacement):
                 guard replacement.id == object.id, replacement.isValid else { return }
                 workspace.objects[index] = replacement
@@ -737,6 +765,7 @@ struct ContentView: View {
                 nextSelection = id
             case .renameLayer(_, let name):
                 guard let title = try? ProjectDocument.normalizedName(name), title != object.displayName else { return }
+                if object.usesStrokeOutlineRims { workspace.objects[index].isStrokeOutline = true }
                 workspace.objects[index].layerName = title == object.kind.rawValue ? nil : title
             case .duplicate:
                 guard let id = workspace.duplicateLayer(object.id) else { return }
@@ -881,11 +910,36 @@ private enum NameRequest: Identifiable {
 }
 
 private struct ProjectNameSheet: View {
-    private enum Template: String, CaseIterable, Identifiable {
+    private enum Template: String, Identifiable {
         case album = "Album Cover"
+        case square = "Square Post"
+        case portrait = "Portrait Post"
+        case story = "Story / Reel"
+        case hd = "HD 720p"
+        case fullHD = "Full HD 1080p"
+        case ultraHD = "4K UHD"
+        case a4 = "A4"
+        case a3 = "A3"
+        case letter = "US Letter"
         case custom = "Custom Size"
 
         var id: Self { self }
+
+        var size: ProjectSize? {
+            switch self {
+            case .album: .albumCover
+            case .square: ProjectSize(width: 1_080, height: 1_080)
+            case .portrait: ProjectSize(width: 1_080, height: 1_350)
+            case .story: ProjectSize(width: 1_080, height: 1_920)
+            case .hd: ProjectSize(width: 1_280, height: 720)
+            case .fullHD: ProjectSize(width: 1_920, height: 1_080)
+            case .ultraHD: ProjectSize(width: 3_840, height: 2_160)
+            case .a4: ProjectSize(width: 2_480, height: 3_508)
+            case .a3: ProjectSize(width: 3_508, height: 4_961)
+            case .letter: ProjectSize(width: 2_550, height: 3_300)
+            case .custom: nil
+            }
+        }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -919,12 +973,20 @@ private struct ProjectNameSheet: View {
                     .onSubmit(submit)
                 if request.createsProject {
                     Picker("Template", selection: $template) {
-                        ForEach(Template.allCases) { preset in
-                            Text(preset.rawValue).tag(preset)
+                        Text(Template.album.rawValue).tag(Template.album)
+                        Section("Social") {
+                            templateOptions([.square, .portrait, .story])
                         }
+                        Section("Video") {
+                            templateOptions([.hd, .fullHD, .ultraHD])
+                        }
+                        Section("Print (300 ppi)") {
+                            templateOptions([.a4, .a3, .letter])
+                        }
+                        Text(Template.custom.rawValue).tag(Template.custom)
                     }
-                    if template == .album {
-                        LabeledContent("Size", value: "3000 × 3000 px")
+                    if let preset = template.size {
+                        LabeledContent("Size", value: "\(preset.width) × \(preset.height) px")
                     } else {
                         LabeledContent("Width (px)") {
                             TextField("Width", text: $width).keyboardType(.numberPad)
@@ -983,6 +1045,12 @@ private struct ProjectNameSheet: View {
         }
     }
 
+    private func templateOptions(_ templates: [Template]) -> some View {
+        ForEach(templates) { preset in
+            Text(preset.rawValue).tag(preset)
+        }
+    }
+
     private var normalizedName: String? {
         let entered = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = request.createsProject && entered.isEmpty ? "Untitled" : entered
@@ -990,7 +1058,7 @@ private struct ProjectNameSheet: View {
     }
 
     private var size: ProjectSize? {
-        if template == .album { return .albumCover }
+        if let preset = template.size { return preset.isValid ? preset : nil }
         guard let w = Int(width.trimmingCharacters(in: .whitespacesAndNewlines)),
               let h = Int(height.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
         let custom = ProjectSize(width: w, height: h)

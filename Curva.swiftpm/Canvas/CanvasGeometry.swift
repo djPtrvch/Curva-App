@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 struct CanvasNavigationSample: Equatable {
     let center: CGPoint
@@ -59,6 +60,25 @@ struct CanvasViewport {
         scale = min(Self.maximumScale, max(Self.minimumScale, preferredScale ?? fitScale))
         origin = CGPoint(x: (view.width - artboard.width * scale) / 2,
                          y: (view.height - artboard.height * scale) / 2)
+    }
+}
+
+extension LayerHierarchy {
+    func canvasObject(at point: CGPoint, in scope: UUID?, tolerance: CGFloat) -> CanvasObject? {
+        var nearby: CanvasObject?
+        var unfilled: CanvasObject?
+        for row in rows(frontToBack: true) where !row.hidden && !row.locked && row.object.kind != .group {
+            guard let id = selectableAncestor(of: row.id, in: scope), let layer = byID[id] else { continue }
+            let object = row.object
+            if object.contains(point, lineTolerance: 0) { return layer }
+            if nearby == nil, tolerance > 0, object.contains(point, lineTolerance: tolerance) {
+                nearby = layer
+            }
+            if unfilled == nil, object.containsUnfilledInterior(point) {
+                unfilled = layer
+            }
+        }
+        return nearby ?? unfilled
     }
 }
 
@@ -142,17 +162,23 @@ extension CanvasObject {
     func contains(_ point: CGPoint, lineTolerance: CGFloat) -> Bool {
         let path = documentPath
         let appearance = style ?? .fallback(for: self)
-        if !isOpenPath && (kind == .image || kind == .text || appearance.fill != .none)
-            && path.contains(point) { return true }
+        let hasInterior = !isOpenPath && (kind == .image || kind == .text || appearance.fill != .none)
+        if hasInterior && path.contains(point) { return true }
         let stroke = appearance.stroke
-        guard stroke.width > 0 else { return false }
+        if stroke.width == 0 {
+            guard hasInterior, lineTolerance > 0,
+                  path.boundingBoxOfPath.insetBy(dx: -lineTolerance, dy: -lineTolerance).contains(point) else { return false }
+            return path.copy(strokingWithWidth: lineTolerance * 2, lineCap: .round,
+                             lineJoin: .round, miterLimit: ShapeStroke.miterLimit).contains(point)
+        }
         if !isOpenPath, let placement = stroke.placement, placement != .center {
             let margin = max(CGFloat(stroke.width), lineTolerance) * ShapeStroke.miterLimit
             guard path.boundingBoxOfPath.insetBy(dx: -margin, dy: -margin).contains(point) else { return false }
-            if let outline = stroke.placedOutline(for: path) {
+            let centerline = strokeCenterline(for: path, placement: placement)
+            if let outline = stroke.placedOutline(for: path, centerline: centerline) {
                 if outline.contains(point) { return true }
                 guard lineTolerance > 0 else { return false }
-                let tolerance = path.copy(strokingWithWidth: lineTolerance * 2, lineCap: stroke.cgCap,
+                let tolerance = centerline.copy(strokingWithWidth: lineTolerance * 2, lineCap: stroke.cgCap,
                                           lineJoin: stroke.cgJoin, miterLimit: ShapeStroke.miterLimit)
                 return tolerance.contains(point)
             }
@@ -170,6 +196,11 @@ extension CanvasObject {
         return path.copy(strokingWithWidth: max(strokeWidth, lineTolerance * 2),
                          lineCap: appearance.stroke.cgCap, lineJoin: appearance.stroke.cgJoin,
                          miterLimit: ShapeStroke.miterLimit).contains(point)
+    }
+
+    func containsUnfilledInterior(_ point: CGPoint) -> Bool {
+        guard !isOpenPath, let style, style.fill == .none, style.stroke.width > 0 else { return false }
+        return documentPath.contains(point)
     }
 }
 
@@ -197,15 +228,17 @@ extension ShapeStroke {
 extension ShapeStroke {
     var safeDashLengths: [CGFloat] { [CGFloat(max(dash, 0.25)), CGFloat(max(gap, 0.25))] }
 
-    func placedOutline(for path: CGPath) -> CGPath? {
+    func placedOutline(for path: CGPath, centerline: CGPath? = nil) -> CGPath? {
         let placement = placement ?? .center
         guard placement != .center, width > 0 else { return nil }
-        let centerline = dash > 0 ? path.copy(dashingWithPhase: 0, lengths: safeDashLengths) : path
-        let outline = centerline.copy(strokingWithWidth: CGFloat(width * 2), lineCap: cgCap,
-                                      lineJoin: cgJoin, miterLimit: Self.miterLimit)
+        let boundary = centerline ?? path
+        let dashed = dash > 0 ? boundary.copy(dashingWithPhase: 0, lengths: safeDashLengths) : boundary
+        let outline = dashed.copy(strokingWithWidth: CGFloat(width * 2), lineCap: cgCap,
+                                      lineJoin: cgJoin, miterLimit: Self.miterLimit).normalized(using: .winding)
+        let fill = path.normalized(using: .winding)
         if placement == .inside {
-            return outline.intersection(path, using: .winding)
+            return outline.intersection(fill, using: .winding)
         }
-        return outline.subtracting(path, using: .winding)
+        return outline.subtracting(fill, using: .winding)
     }
 }

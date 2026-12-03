@@ -44,12 +44,7 @@ struct StyleInspector: View {
                         .labelsHidden()
                     }
                 }
-                if object.kind == .text {
-                    Divider()
-                    section("Color", icon: "paintpalette") {
-                        colorPicker("Text Color", selection: $draft.customFill, fallback: object.color)
-                    }
-                } else if object.kind != .image && object.kind != .group {
+                if object.kind != .image && object.kind != .group {
                     if !object.isOpenPath {
                         Divider()
                         fillOptions
@@ -337,7 +332,7 @@ struct StyleInspector: View {
 
     private var candidate: LayerStyle? {
         var edited = draft
-        if object.kind != .image && object.kind != .text && object.kind != .group {
+        if object.kind != .image && object.kind != .group {
             guard let width = InspectorNumber.parse(numbers[0]) else { return nil }
             edited.stroke.width = width
             if usesDashes {

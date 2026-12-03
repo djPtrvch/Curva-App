@@ -10,12 +10,26 @@ struct LayerBrowser: View {
     let busy: Bool
     let select: (CanvasObject) -> Void
     let edit: (CanvasEdit) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renaming: UUID?
     @State private var revealedDeletion: UUID?
+    @State private var rowFrames: [UUID: CGRect] = [:]
+    @State private var reorderID: UUID?
+    @State private var reorderOffset: CGFloat = 0
+    @State private var dropPlacement: LayerPlacement?
+    @GestureState private var reorderGestureActive = false
+    private let scrollSpace = "Layers scroll area"
 
     var body: some View {
         let hierarchy = LayerHierarchy(artboard.objects)
-        ScrollView {
+        GeometryReader { viewport in
+            layerList(hierarchy, viewport: viewport.size)
+        }
+    }
+
+    private func layerList(_ hierarchy: LayerHierarchy, viewport: CGSize) -> some View {
+        let rows = hierarchy.rows(collapsed: collapsed, frontToBack: true)
+        return ScrollView {
             LazyVStack(spacing: 1) {
                 if artboard.objects.isEmpty {
                     Text("No layers on this artboard.")
@@ -24,14 +38,44 @@ struct LayerBrowser: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
-                ForEach(hierarchy.rows(collapsed: collapsed, frontToBack: true)) { row in
-                    layerRow(row, hierarchy: hierarchy)
+                ForEach(rows) { row in
+                    layerRow(row, hierarchy: hierarchy, rows: rows, viewport: viewport)
                 }
             }
             .padding(.vertical, 5)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: artboard.objects.map(\.id))
         }
+        .coordinateSpace(name: scrollSpace)
+        .overlay {
+            if let reorderID, let row = rows.first(where: { $0.id == reorderID }),
+               let frame = rowFrames[reorderID] {
+                movingLayer(row, hierarchy: hierarchy, frame: frame)
+                    .position(x: frame.midX, y: frame.midY + reorderOffset)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .clipped()
+        .onPreferenceChange(LayerRowFrames.self) { rowFrames = $0 }
+        .scrollDisabled(reorderID != nil)
         .disabled(busy)
-        .onChange(of: artboard.id) { _, _ in revealedDeletion = nil }
+        .onChange(of: artboard.id) { _, _ in
+            revealedDeletion = nil
+            rowFrames.removeAll()
+            finishReorder()
+        }
+        .onChange(of: busy) { _, active in
+            if active { finishReorder() }
+        }
+        .onChange(of: reorderGestureActive) { _, active in
+            if !active {
+                Task { @MainActor in
+                    await Task.yield()
+                    if !reorderGestureActive { finishReorder() }
+                }
+            }
+        }
         .onChange(of: artboard.objects.map(\.id)) { _, ids in
             collapsed.formIntersection(ids)
             if let renaming, !ids.contains(renaming) { self.renaming = nil }
@@ -39,15 +83,52 @@ struct LayerBrowser: View {
         }
     }
 
-    private func layerRow(_ row: LayerRow, hierarchy: LayerHierarchy) -> some View {
+    private func layerRow(_ row: LayerRow, hierarchy: LayerHierarchy, rows: [LayerRow], viewport: CGSize) -> some View {
         let canDelete = hierarchy.deletionSet(for: [row.id]) != nil
-        return LayerSwipeRow(id: row.id, opened: $revealedDeletion, canSwipe: !busy && renaming == nil,
+        return LayerSwipeRow(id: row.id, opened: $revealedDeletion,
+                             canSwipe: !busy && renaming == nil && reorderID == nil,
                              canDelete: canDelete, delete: { delete(row.id) }) {
-            layerRowContents(row, hierarchy: hierarchy, canDelete: canDelete)
+            layerRowContents(row, hierarchy: hierarchy, canDelete: canDelete, rows: rows, viewport: viewport)
+        }
+        .opacity(reorderID == row.id ? 0.35 : 1)
+        .overlay {
+            if case .inside(let id)? = dropPlacement, id == row.id {
+                Rectangle().strokeBorder(CurvaTheme.accent, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if case .above(let id)? = dropPlacement, id == row.id { insertionLine }
+        }
+        .overlay(alignment: .bottom) {
+            if case .below(let id)? = dropPlacement, id == row.id { insertionLine }
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: LayerRowFrames.self, value: [row.id: geometry.frame(in: .named(scrollSpace))])
+            }
         }
     }
 
-    private func layerRowContents(_ row: LayerRow, hierarchy: LayerHierarchy, canDelete: Bool) -> some View {
+    private var insertionLine: some View {
+        Rectangle().fill(CurvaTheme.accent).frame(height: 2).allowsHitTesting(false)
+    }
+
+    private func movingLayer(_ row: LayerRow, hierarchy: LayerHierarchy, frame: CGRect) -> some View {
+        HStack(spacing: 6) {
+            layerThumbnail(row, hierarchy: hierarchy)
+            Text(row.object.displayName)
+                .font(.subheadline)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(width: frame.width, height: frame.height, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
+    }
+
+    private func layerRowContents(_ row: LayerRow, hierarchy: LayerHierarchy, canDelete: Bool,
+                                  rows: [LayerRow], viewport: CGSize) -> some View {
         let object = row.object
         let ancestorLocked = hierarchy.isLocked(object.parentID)
         let selected = highlighted.contains(row.id)
@@ -73,7 +154,7 @@ struct LayerBrowser: View {
                 }
                 .id(row.id)
             } else {
-                layerTitle(row, selected: selected, hierarchy: hierarchy, canDelete: canDelete)
+                layerTitle(row, selected: selected, hierarchy: hierarchy, canDelete: canDelete, rows: rows, viewport: viewport)
                 layerStateButtons(row, disabled: ancestorLocked || renaming != nil)
             }
         }
@@ -85,13 +166,10 @@ struct LayerBrowser: View {
             if selected { Rectangle().fill(CurvaTheme.accent).frame(width: 3).allowsHitTesting(false) }
         }
         .contentShape(Rectangle())
-        .dropDestination(for: String.self, isEnabled: !busy && renaming == nil && revealedDeletion != row.id) { payloads, session in
-            let placement = rowPlacement(for: row, y: session.location.y, height: session.size.height)
-            drop(payloads, at: placement)
-        }
     }
 
-    private func layerTitle(_ row: LayerRow, selected: Bool, hierarchy: LayerHierarchy, canDelete: Bool) -> some View {
+    private func layerTitle(_ row: LayerRow, selected: Bool, hierarchy: LayerHierarchy, canDelete: Bool,
+                            rows: [LayerRow], viewport: CGSize) -> some View {
         HStack(spacing: 6) {
             layerThumbnail(row, hierarchy: hierarchy)
             Text(row.object.displayName)
@@ -123,8 +201,8 @@ struct LayerBrowser: View {
                     Button("Delete Layer") { delete(row.id) }
                 }
             }
-            .modifier(LayerDragHandle(payload: row.locked || renaming != nil || revealedDeletion == row.id ?
-                                      nil : payload(for: row.id)))
+            .highPriorityGesture(reorderGesture(row, rows: rows, viewport: viewport),
+                                 including: !busy && !row.locked && revealedDeletion != row.id ? .all : .none)
     }
 
     private func layerThumbnail(_ row: LayerRow, hierarchy: LayerHierarchy) -> some View {
@@ -186,28 +264,56 @@ struct LayerBrowser: View {
         return y < height / 2 ? .above(row.id) : .below(row.id)
     }
 
-    private func payload(for id: UUID) -> String { "curva-layer:\(artboard.id):\(id)" }
+    private func reorderGesture(_ row: LayerRow, rows: [LayerRow], viewport: CGSize) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35, maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(scrollSpace)))
+            .updating($reorderGestureActive) { value, active, _ in
+                if case .second(true, _) = value { active = true }
+            }
+            .onChanged { value in
+                guard case .second(true, let drag) = value, !busy, renaming == nil else { return }
+                if reorderID == nil {
+                    revealedDeletion = nil
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { reorderID = row.id }
+                }
+                guard reorderID == row.id, let drag else { return }
+                reorderOffset = drag.translation.height
+                dropPlacement = destination(for: row.id, at: drag.location, rows: rows, viewport: viewport)
+            }
+            .onEnded { value in
+                defer { finishReorder() }
+                guard reorderID == row.id, case .second(true, let drag?) = value, !busy,
+                      let placement = destination(for: row.id, at: drag.location, rows: rows, viewport: viewport) else { return }
+                if case .inside(let group) = placement { collapsed.remove(group) }
+                edit(.move(row.id, placement, artboardID: artboard.id))
+            }
+    }
 
-    private func drop(_ payloads: [String], at placement: LayerPlacement) {
-        guard !busy, renaming == nil, payloads.count == 1, let value = payloads.first else { return }
-        let parts = value.split(separator: ":")
-        guard parts.count == 3, parts[0] == "curva-layer",
-              UUID(uuidString: String(parts[1])) == artboard.id,
-              let id = UUID(uuidString: String(parts[2])) else { return }
-
+    private func destination(for id: UUID, at location: CGPoint, rows: [LayerRow], viewport: CGSize) -> LayerPlacement? {
+        guard CGRect(origin: .zero, size: viewport).contains(location) else { return nil }
+        let visible = rows.compactMap { row -> (row: LayerRow, frame: CGRect)? in
+            guard let frame = rowFrames[row.id], frame.maxY > 0, frame.minY < viewport.height else { return nil }
+            return (row, frame)
+        }
+        guard let target = visible.min(by: { abs($0.frame.midY - location.y) < abs($1.frame.midY - location.y) }),
+              target.row.id != id else { return nil }
+        let placement = rowPlacement(for: target.row, y: location.y - target.frame.minY, height: target.frame.height)
         var trial = artboard
-        guard trial.moveLayer(id, to: placement) else { return }
-        if case .inside(let group) = placement { collapsed.remove(group) }
-        edit(.move(id, placement))
+        return trial.moveLayer(id, to: placement) ? placement : nil
+    }
+
+    private func finishReorder() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { reorderID = nil }
+        reorderOffset = 0
+        dropPlacement = nil
     }
 }
 
-private struct LayerDragHandle: ViewModifier {
-    let payload: String?
+private struct LayerRowFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
 
-    func body(content: Content) -> some View {
-        if let payload { content.draggable(payload) }
-        else { content }
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }
 

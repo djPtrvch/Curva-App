@@ -13,7 +13,7 @@ struct Artboard: Codable, Equatable, Sendable {
 }
 
 struct ProjectDocument: Codable, Equatable, Sendable {
-    static let currentSchema = 19
+    static let currentSchema = 21
 
     private(set) var schemaVersion: Int
     let id: UUID
@@ -65,7 +65,7 @@ struct ProjectDocument: Codable, Equatable, Sendable {
                 }
             }
             return legacy
-        case 11...18:
+        case 11...20:
             var legacy = try decoder.decode(Self.self, from: data)
             legacy.schemaVersion = currentSchema
             return legacy

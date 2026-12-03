@@ -2,6 +2,42 @@ import CoreGraphics
 import Foundation
 
 extension CanvasObject {
+    var usesStrokeOutlineRims: Bool {
+        vectorPath?.closed == true && (isStrokeOutline ?? (layerName == "Stroke Outline"))
+    }
+
+    func strokeCenterline(for path: CGPath, placement: StrokePlacement?) -> CGPath {
+        guard let placement, placement != .center, usesStrokeOutlineRims, vectorPath?.extraContours != nil,
+              let contours = VectorPath.readContours(path.normalized(using: .winding)) else { return path }
+
+        let boundaries: [(path: CGPath, bounds: CGRect, anchor: CGPoint)] = contours.compactMap { contour in
+            guard contour.closed, let anchor = contour.nodes.first?.anchor.cgPoint else { return nil }
+            let boundary = VectorPath.makePath(contour.nodes, closed: true)
+            return (boundary, boundary.boundingBoxOfPath, anchor)
+        }
+        let containers = boundaries.indices.map { index in
+            boundaries.indices.filter { other in
+                other != index && boundaries[other].bounds.contains(boundaries[index].anchor)
+                    && boundaries[other].path.contains(boundaries[index].anchor)
+            }
+        }
+        var rimsWithHoles: Set<Int> = []
+        for index in boundaries.indices where containers[index].count % 2 == 1 {
+            if let parent = containers[index].first(where: { containers[$0].count == containers[index].count - 1 }) {
+                rimsWithHoles.insert(parent)
+            }
+        }
+        let centerline = CGMutablePath()
+        for index in boundaries.indices {
+            let isInner = containers[index].count % 2 == 1
+            let useRim = placement == .outside ? !isInner : isInner || !rimsWithHoles.contains(index)
+            if useRim {
+                centerline.addPath(boundaries[index].path)
+            }
+        }
+        return centerline.isEmpty ? path : centerline
+    }
+
     var canOutlineStroke: Bool {
         switch kind {
         case .rectangle, .roundedRectangle, .ellipse, .polygon, .line, .path:
@@ -13,7 +49,9 @@ extension CanvasObject {
 
     private func strokeOutline(using stroke: ShapeStroke) -> CGPath {
         let path = documentPath
-        if !isOpenPath, let placed = stroke.placedOutline(for: path) { return placed }
+        if !isOpenPath, let placed = stroke.placedOutline(
+            for: path, centerline: strokeCenterline(for: path, placement: stroke.placement)
+        ) { return placed }
 
         let centerline = stroke.dash > 0 ? path.copy(dashingWithPhase: 0, lengths: stroke.safeDashLengths) : path
         var outline: CGPath
@@ -64,6 +102,7 @@ extension CanvasObject {
         result.rotation = 0
         result.flippedHorizontally = false
         result.flippedVertically = false
+        result.isStrokeOutline = true
         result.color = appearance.stroke.color
         var ink = appearance
         ink.fill = .solid

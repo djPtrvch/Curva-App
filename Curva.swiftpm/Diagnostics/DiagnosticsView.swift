@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 07 · Build 48",
+            "Curva · Stage 08 · Build 63",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -179,6 +179,7 @@ struct DiagnosticsView: View {
         checks.append(await ProjectStore.checkRecovery())
         checks.append(await ProjectStore.checkNameConflicts())
         checks.append(CanvasChecks.geometry())
+        checks.append(CanvasChecks.selectionHits())
         checks.append(ShapeHandleChecks.run())
         checks.append(VectorPathChecks.run())
         checks.append(VectorPathChecks.editing())
@@ -192,6 +193,12 @@ struct DiagnosticsView: View {
         checks.append(ArrowClearanceChecks.run())
         checks.append(KnifeChecks.run())
         checks.append(PathWarpChecks.run())
+        checks.append(TextCurveChecks.run())
+        checks.append(TextCurveChecks.insideShape())
+        checks.append(TextCurveChecks.fitTextFrame())
+        checks.append(TextCurveChecks.growTextFrame())
+        checks.append(TextCurveChecks.conversion())
+        checks.append(TextCurveChecks.strokePlacement())
         checks.append(CanvasSurface.checkWarpPreviewHandoff())
         checks.append(CanvasChecks.migration())
         let rasterResults = await RasterChecks.run()
@@ -206,7 +213,8 @@ struct DiagnosticsView: View {
             let blend = AppearanceChecks.blends()
             let effects = AppearanceChecks.effectsAndStroke()
             let stops = AppearanceChecks.gradientStops()
-            return [blend, effects, stops]
+            let text = AppearanceChecks.textAppearance()
+            return [blend, effects, stops, text]
         }.value
         checks.append(contentsOf: appearanceResults)
         checks.append(checkEditorSymbols())

@@ -177,8 +177,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let changedBoard = self.artboard?.id != artboard.id
         let reset = changedBoard || self.zoom != zoom
             || self.artboard?.width != artboard.width || self.artboard?.height != artboard.height
-        let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple || self.editingGradient != editingGradient
-        let redraw = self.artboard != artboard || self.selection != selection || reset || changedMode
+        let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple
+        let changedGradient = self.editingGradient != editingGradient
+        let redraw = self.artboard != artboard || self.selection != selection || reset || changedMode || changedGradient
             || self.showStrokeWidthPreview != showStrokeWidthPreview
             || (showStrokeWidthPreview && (self.drawingStroke != drawingStroke || self.eraserDiameter != eraserDiameter))
             || self.penNodes != penNodes || self.selectedNodeIndex != selectedNodeIndex
@@ -201,7 +202,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         case .eraser: "Tap or drag across a vector shape or stroke to erase it."
         case .knife: "Drag a straight cut across the selected vector object."
         case .warp: "Drag a corner to warp the selected contour."
-        case .select: "Tap to select. Press and hold, then drag to select multiple objects."
+        case .select: "Tap an object to select it or drag to move it. Hold and drag from empty space to select multiple objects."
         }
         self.artboard = artboard
         self.selection = selection
@@ -216,7 +217,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         self.select = select
         self.selectArea = selectArea
         self.commitGesture = commitGesture
-        if reset || changedMode { finishDrag() }
+        if reset || changedMode {
+            finishDrag()
+        } else if changedGradient, case .gradient? = drag {
+            finishDrag()
+        }
         if reset { applyZoom() }
         clearCommittedPreview()
         if redraw { setNeedsDisplay() }
@@ -540,15 +545,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         guard let artboard else { return nil }
         let point = viewport.documentPoint(at: location)
         guard CGRect(origin: .zero, size: artboardSize(artboard)).contains(point) else { return nil }
-        let hierarchy = LayerHierarchy(artboard.objects)
-        for row in hierarchy.rows().reversed()
-        where !row.hidden && !row.locked && row.object.kind != .group {
-            if row.object.contains(point, lineTolerance: 10 / viewport.scale),
-               let id = hierarchy.selectableAncestor(of: row.id, in: scope) {
-                return hierarchy.byID[id]
-            }
-        }
-        return nil
+        return LayerHierarchy(artboard.objects).canvasObject(at: point, in: scope,
+                                                             tolerance: 10 / viewport.scale)
     }
 
     private func objectsInArea(_ area: CGRect) -> Set<UUID> {
@@ -588,10 +586,31 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             submit(.transform(edited))
             setNeedsDisplay()
         case .select:
-            editGuide(at: location, on: artboard)
+            if guideHandles?.target(at: location) != nil {
+                editGuide(at: location, on: artboard)
+            } else if let object = textFrame(at: location, on: artboard),
+                      let fitted = TextRenderer.fittedFrame(for: object) {
+                previews = [fitted.id: fitted]
+                submit(.transform(fitted))
+                setNeedsDisplay()
+            }
         case .pen, .pencil, .brush, .eraser, .knife, .warp:
             break
         }
+    }
+
+    private func textFrame(at location: CGPoint, on artboard: Artboard) -> CanvasObject? {
+        guard let handles = shapeHandles(in: LayerHierarchy(artboard.objects).rows()),
+              let text = handles.object.text, text.baseline == nil, text.container == nil,
+              !text.content.isEmpty else { return nil }
+        let object = handles.object
+        let local = viewport.documentPoint(at: location).applying(object.documentTransform.inverted())
+        let frame = object.localFrame
+        let tolerance = 10 / viewport.scale
+        guard frame.insetBy(dx: -tolerance, dy: -tolerance).contains(local) else { return nil }
+        let edgeDistance = min(abs(local.x - frame.minX), abs(local.x - frame.maxX),
+                               abs(local.y - frame.minY), abs(local.y - frame.maxY))
+        return edgeDistance <= tolerance ? object : nil
     }
 
     private func insertionHandles(at location: CGPoint, artboard: Artboard) -> PathHandles? {
@@ -1012,7 +1031,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         if gestureRecognizer === holdMarquee {
             guard canEdit, canHoldMarquee, pendingGestureID == nil else { return false }
             let point = touch.location(in: self)
-            guard shapeTarget(at: point) == nil, gradientTarget(at: point) == nil else { return false }
+            guard shapeTarget(at: point) == nil, gradientTarget(at: point) == nil,
+                  guideHandles?.marker(at: point) == nil, hitTestObject(at: point) == nil else { return false }
             holdStart = point
             return true
         }
@@ -1034,6 +1054,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         switch pathMode {
         case .select:
             return guideHandles?.target(at: location) != nil
+                || artboard.map { textFrame(at: location, on: $0) != nil } == true
         case .nodes:
             return artboard.flatMap { insertionHandles(at: location, artboard: $0) } != nil
         case .pen, .pencil, .brush, .eraser, .knife, .warp:

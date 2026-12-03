@@ -82,3 +82,43 @@ struct PathSegment {
                 y: start.y + (end.y - start.y) * fraction)
     }
 }
+
+extension CGPath {
+    func sampledOpenContour(tolerance: CGFloat) -> [CGPoint] {
+        var points: [CGPoint] = []
+        func append(_ point: CGPoint) {
+            if points.last != point { points.append(point) }
+        }
+        func addCurve(_ start: CGPoint, _ a: CGPoint, _ b: CGPoint, _ end: CGPoint) {
+            func distance(_ first: CGPoint, _ second: CGPoint) -> CGFloat {
+                hypot(second.x - first.x, second.y - first.y)
+            }
+            let polygonLength = distance(start, a) + distance(a, b) + distance(b, end)
+            let chord = distance(start, end)
+            let detail = min(CGFloat(48), sqrt(max(0, polygonLength - chord) / tolerance) * 4)
+            let steps = max(2, Int(ceil(detail)))
+            for index in 1...steps {
+                let t = CGFloat(index) / CGFloat(steps)
+                let u = 1 - t
+                let weights = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+                let x = start.x * weights.0 + a.x * weights.1 + b.x * weights.2 + end.x * weights.3
+                let y = start.y * weights.0 + a.y * weights.1 + b.y * weights.2 + end.y * weights.3
+                append(CGPoint(x: x, y: y))
+            }
+        }
+        applyWithBlock { pointer in
+            let element = pointer.pointee
+            switch element.type {
+            case .moveToPoint, .addLineToPoint:
+                append(element.points[0])
+            case .addCurveToPoint:
+                if let start = points.last {
+                    addCurve(start, element.points[0], element.points[1], element.points[2])
+                }
+            default:
+                break
+            }
+        }
+        return points
+    }
+}
