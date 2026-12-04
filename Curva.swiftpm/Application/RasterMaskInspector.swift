@@ -39,6 +39,7 @@ struct RasterMaskInspector: View {
                 updated.wand = nil
                 updated.foregroundPNG = nil
                 updated.edgeInset = nil
+                updated.brushStrokes = nil
             }
             preview(updated)
         } label: {

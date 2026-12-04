@@ -212,6 +212,11 @@ struct ContentView: View {
     private func editor(for session: EditingSession) -> some View {
         let board = currentArtboard(in: session.project.document)
         let artboard = liveEdit?.previewing(board) ?? board
+        let largePreviews = Set(artboard.objects.compactMap { layer -> UUID? in
+            guard let raster = layer.raster, raster.visibleMasks.contains(where: { $0.shape == .foreground })
+            else { return nil }
+            return raster.id
+        })
         return EditorWorkspace(
             artboard: artboard, selection: selection, images: previews, originalURL: { reference in
                 let folder = await store.assetFolder(for: session.project.id)
@@ -231,8 +236,8 @@ struct ContentView: View {
             commitGesture: commitCanvasGesture
         )
         .id(artboard.id)
-        .task(id: Set(artboard.objects.compactMap { $0.raster?.id })) {
-            await loadPreviews(for: session.project.id, artboard: artboard)
+        .task(id: [Set(artboard.objects.compactMap { $0.raster?.id }), largePreviews]) {
+            await loadPreviews(for: session.project.id, artboard: artboard, large: largePreviews)
         }
     }
 
@@ -459,11 +464,14 @@ struct ContentView: View {
         apply(.change(document, nil))
     }
 
-    private func loadPreviews(for projectID: UUID, artboard: Artboard) async {
+    private func loadPreviews(for projectID: UUID, artboard: Artboard, large: Set<UUID>) async {
         let references = artboard.objects.compactMap(\.raster)
         let folder = await store.assetFolder(for: projectID)
         var missing: [UUID: RasterReference] = [:]
-        for reference in references where previews[reference.id] == nil {
+        for reference in references {
+            let limit = large.contains(reference.id) ? 2560 : 1024
+            if let cached = previews[reference.id],
+               max(cached.width, cached.height) == min(limit, max(reference.width, reference.height)) { continue }
             missing[reference.id] = reference
         }
         let requested = Array(missing.values)
@@ -471,7 +479,7 @@ struct ContentView: View {
             var decoded: [UUID: CGImage] = [:]
             for reference in requested {
                 decoded[reference.id] = try? RasterIO.image(
-                    at: folder.appendingPathComponent(reference.filename), reference: reference, preview: true
+                    at: folder.appendingPathComponent(reference.filename), reference: reference, preview: true, previewLimit: large.contains(reference.id) ? 2560 : 1024
                 )
             }
             return decoded
@@ -848,6 +856,11 @@ struct ContentView: View {
               row.object.raster != nil, !row.hidden, !row.locked else { return }
 
         let original = board.objects[index]
+        if case .createMask = operation {
+            document.artboards[boardIndex].objects[index].raster?.applySelectionMask(snapshot.region.mask(inverted: false))
+            apply(.rasterSelectionChange(document, original.id, snapshot))
+            return
+        }
         var extracted = original.copy(withID: UUID(), parent: original.parentID, offset: 0)
         extracted.layerName = "Selection"
         extracted.raster?.applySelectionMask(snapshot.region.mask(inverted: false))

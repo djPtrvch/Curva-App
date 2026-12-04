@@ -15,7 +15,8 @@ enum RasterWandRenderer {
         let count = region.width * region.height
         var values = [UInt8](repeating: 0, count: count)
         for index in values.indices {
-            if region.contains(pixel: index) != inverted { values[index] = 255 }
+            let value = region.coverage(index)
+            values[index] = inverted ? 255 - value : value
         }
         let bytes = Data(values)
         guard let provider = CGDataProvider(data: bytes as CFData),

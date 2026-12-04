@@ -53,8 +53,16 @@ struct EditorCanvas: UIViewRepresentable {
     let lassoMode: LassoDrawingMode
     let rasterSelectionMode: RasterSelectionMode
     let selectionReset: UUID
+    let originalURL: (RasterReference) async -> URL
+    let maskBrushMode: MaskBrushMode?
+    let maskBrushSize: Double
+    let finishMaskStroke: (CanvasObject) -> Void
     let wandPending: (UUID, Bool) -> Void
     let showRasterSelection: (UUID, RasterSelectionTool, RasterSelectionRegion?) -> Void
+
+    static func dismantleUIView(_ uiView: CanvasSurface, coordinator: ()) {
+        uiView.cancelMaskWork()
+    }
 
     func makeUIView(context: Context) -> CanvasSurface {
         CanvasSurface()
@@ -72,7 +80,8 @@ struct EditorCanvas: UIViewRepresentable {
             pickNode: pickNode, commitGesture: commitGesture, cropLayerID: cropLayerID,
             rasterSelectionLayerID: rasterSelectionLayerID, rasterSelectionTool: rasterSelectionTool,
             rasterSelection: rasterSelection, lassoMode: lassoMode, rasterSelectionMode: rasterSelectionMode,
-            selectionReset: selectionReset, wandPending: wandPending,
+            selectionReset: selectionReset, originalURL: originalURL, maskBrushMode: maskBrushMode,
+            maskBrushSize: maskBrushSize, finishMaskStroke: finishMaskStroke, wandPending: wandPending,
             showRasterSelection: showRasterSelection
         )
     }
@@ -123,6 +132,11 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private var lastLassoTouch: PathPoint?
     private var rasterSelectionMode = RasterSelectionMode.replace
     private var wandPending: ((UUID, Bool) -> Void)?
+    private var originalURL: ((RasterReference) async -> URL)?
+    private var maskBrushMode: MaskBrushMode?
+    private var maskBrushSize = 48.0
+    private var finishMaskStroke: ((CanvasObject) -> Void)?
+    private var brushDraft: (original: CanvasObject, stroke: MaskBrushStroke)?
     private var wandSession = UUID()
     private var lastWandRequest: UUID?
     private var selectionAccumulator: RasterSelectionRegion?
@@ -220,6 +234,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         cropLayerID: UUID? = nil, rasterSelectionLayerID: UUID? = nil, rasterSelectionTool: RasterSelectionTool? = nil,
         rasterSelection: RasterSelectionRegion? = nil, lassoMode: LassoDrawingMode = .freehand,
         rasterSelectionMode: RasterSelectionMode = .replace, selectionReset: UUID? = nil,
+        originalURL: ((RasterReference) async -> URL)? = nil, maskBrushMode: MaskBrushMode? = nil,
+        maskBrushSize: Double = 48, finishMaskStroke: ((CanvasObject) -> Void)? = nil,
         wandPending: ((UUID, Bool) -> Void)? = nil,
         showRasterSelection: ((UUID, RasterSelectionTool, RasterSelectionRegion?) -> Void)? = nil
     ) {
@@ -237,6 +253,15 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             || (showStrokeWidthPreview && (self.drawingStroke != drawingStroke || self.eraserDiameter != eraserDiameter))
             || self.penNodes != penNodes || self.selectedNodeIndex != selectedNodeIndex
             || self.images.count != images.count || images.contains { self.images[$0.key] !== $0.value }
+        if self.maskBrushMode != maskBrushMode || changedBoard || self.selection != selection || !canEdit
+            || (brushDraft.map { !artboard.objects.contains($0.original) } ?? false) {
+            brushDraft = nil
+            setNeedsDisplay()
+        }
+        self.originalURL = originalURL
+        self.maskBrushMode = maskBrushMode
+        self.maskBrushSize = maskBrushSize
+        self.finishMaskStroke = finishMaskStroke
         if changedBoard { pendingGestureID = nil }
         if changedBoard || self.pathMode != pathMode || self.selection != selection { savedWarp = nil }
         self.pathMode = pathMode
@@ -329,13 +354,31 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         context.translateBy(x: viewport.origin.x, y: viewport.origin.y)
         context.scaleBy(x: viewport.scale, y: viewport.scale)
         let page = CGRect(origin: .zero, size: artboardSize(artboard))
+        var visiblePreviews = previews
+        if let layer = paintedLayer { visiblePreviews[layer.id] = layer }
         try? SceneRenderer.draw(
             artboard, in: context, background: artboard.background ?? .white,
-            previews: previews, rasterPreview: adjustedRasters.image
+            previews: visiblePreviews, rasterPreview: adjustedRasters.image
         ) { reference in
             images[reference.id]
         }
         context.clip(to: page)
+        if let draft = brushDraft, let last = draft.stroke.points.last, let raster = draft.original.raster {
+            let frame = raster.sourceFrame(in: draft.original.localFrame)
+            let w = CGFloat(draft.stroke.size) * frame.width / CGFloat(raster.width)
+            let h = CGFloat(draft.stroke.size) * frame.height / CGFloat(raster.height)
+            let ring = CGRect(x: frame.minX + CGFloat(last.x) * frame.width - w / 2,
+                              y: frame.minY + CGFloat(last.y) * frame.height - h / 2, width: w, height: h)
+            context.saveGState()
+            context.concatenate(draft.original.documentTransform)
+            context.setLineWidth(2 / viewport.scale)
+            context.setStrokeColor(UIColor.black.cgColor)
+            context.strokeEllipse(in: ring)
+            context.setLineWidth(1 / viewport.scale)
+            context.setStrokeColor(UIColor.white.cgColor)
+            context.strokeEllipse(in: ring)
+            context.restoreGState()
+        }
         let hierarchy = LayerHierarchy(artboard.objects)
         let rows = hierarchy.rows()
         let crop = cropHandles(in: rows)
@@ -813,11 +856,15 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     @objc private func tapCanvas(_ gesture: UITapGestureRecognizer) {
         guard canEdit, pendingGestureID == nil else { return }
         let location = gesture.location(in: self)
+        if maskBrushMode != nil {
+            paintMask(at: location, start: true, end: true)
+            return
+        }
         if rasterSelectionTool == .lasso, lassoMode == .polygon {
             placeLassoVertex(at: location)
             return
         }
-        if rasterSelectionTool == .wand {
+        if rasterSelectionTool == .wand || rasterSelectionTool == .smart {
             guard let object = rasterSelectionObject, let seed = sourcePoint(at: location, in: object, mustBeVisible: true)
             else { return }
             selectWithWand(seed: seed, object: object)
@@ -959,8 +1006,52 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         return world.applying(transform.inverted())
     }
 
+    func cancelMaskWork() {
+        wandSession = UUID()
+        wandTask?.cancel()
+        wandTask = nil
+        brushDraft = nil
+    }
+
+    private var paintedLayer: CanvasObject? {
+        guard let draft = brushDraft else { return nil }
+        var layer = draft.original
+        var strokes = layer.raster?.layerMask?.brushStrokes ?? []
+        strokes.append(draft.stroke)
+        layer.raster?.layerMask?.brushStrokes = strokes
+        return layer
+    }
+
+    private func paintMask(at location: CGPoint, start: Bool, end: Bool) {
+        guard let mode = maskBrushMode, canEdit, navigationSample == nil,
+              let id = selection.first, let layer = artboard?.objects.first(where: { $0.id == id }),
+              let p = sourcePoint(at: location, in: layer, mustBeVisible: start) else { return }
+        if start {
+            brushDraft = (layer, MaskBrushStroke(mode: mode, size: maskBrushSize, points: [p]))
+        } else if brushDraft?.stroke.points.last != p {
+            brushDraft?.stroke.points.append(p)
+        }
+        if end {
+            if let edited = paintedLayer { finishMaskStroke?(edited) }
+            brushDraft = nil
+        }
+        setNeedsDisplay()
+    }
+
     @objc private func dragOne(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: self)
+        if maskBrushMode != nil {
+            let location = gesture.location(in: self)
+            switch gesture.state {
+            case .began:
+                paintMask(at: singlePanStart ?? location, start: true, end: false)
+                singlePanStart = nil
+                paintMask(at: location, start: false, end: false)
+            case .changed, .ended: paintMask(at: location, start: false, end: gesture.state == .ended)
+            default: brushDraft = nil; setNeedsDisplay()
+            }
+            return
+        }
         switch gesture.state {
         case .began:
             guard canEdit, pendingGestureID == nil, navigationSample == nil else { return }
@@ -1140,7 +1231,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private var canHoldMarquee: Bool {
-        cropLayerID == nil && rasterSelectionTool == nil && pathMode == .select && !selectingMultiple
+        maskBrushMode == nil && cropLayerID == nil && rasterSelectionTool == nil && pathMode == .select && !selectingMultiple
     }
 
     private var rasterSelectionObject: CanvasObject? {
@@ -1232,7 +1323,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             selection = .lasso(lasso)
         } else {
             let frame: (width: Int, height: Int)
-            if let raster = object.raster, let source = images[raster.id] {
+            if case .wand(let existing) = selectionAccumulator {
+                frame = (existing.width, existing.height)
+            } else if let raster = object.raster, let source = images[raster.id] {
                 frame = (source.width, source.height)
             } else if let raster = object.raster {
                 let fraction = min(1.0, Double(RasterWandRegion.maximumDimension) / Double(max(raster.width, raster.height)))
@@ -1253,6 +1346,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
 
     private func selectWithWand(seed: PathPoint, object: CanvasObject) {
         guard let reference = object.raster, let image = images[reference.id] else { return }
+        let tool = rasterSelectionTool ?? .wand
+        let resolveURL = originalURL
         let mode = rasterSelectionMode
         let session = wandSession
         let request = UUID()
@@ -1263,7 +1358,15 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             await previous?.value
             guard !Task.isCancelled, let self, self.wandSession == session else { return }
             let existing = self.selectionAccumulator
+            let url = tool == .smart ? await resolveURL?(reference) : nil
             let worker = Task.detached(priority: .userInitiated) { () -> RasterSelectionRegion? in
+                if tool == .smart {
+                    guard let url, !Task.isCancelled,
+                          let full = try? RasterIO.image(at: url, reference: reference, preview: false),
+                          let region = try? ForegroundMask.selection(for: full, seed: seed, key: reference.sha256)
+                    else { return existing }
+                    return RasterSelectionRegion.applying(region, to: existing, mode: mode)
+                }
                 let source = (try? RasterAdjustmentRenderer.render(image, reference: reference)) ?? image
                 guard !Task.isCancelled, let pixels = RasterSelectionPixels(image: source),
                       let region = pixels.flood(from: seed, tolerance: 32, crop: reference.crop) else { return existing }
@@ -1276,7 +1379,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             }
             guard !Task.isCancelled, self.wandSession == session else { return }
             self.selectionAccumulator = region
-            self.showRasterSelection?(object.id, .wand, region)
+            self.showRasterSelection?(object.id, tool, region)
             if self.lastWandRequest == request {
                 self.wandTask = nil
                 self.wandPending?(object.id, false)
@@ -1517,6 +1620,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
                                              second: gesture.location(ofTouch: 1, in: self))
         let previous = navigationSample
         navigationSample = current
+        if brushDraft != nil { brushDraft = nil; setNeedsDisplay() }
 
         if drag != nil {
             restoreInspectorPreview()
@@ -1544,15 +1648,16 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             return true
         }
         if gestureRecognizer === resizeGesture {
-            guard canEdit, pendingGestureID == nil, navigationSample == nil, pathMode == .select,
+            guard maskBrushMode == nil, canEdit, pendingGestureID == nil, navigationSample == nil, pathMode == .select,
                   !selectingMultiple, selection.count == 1 else { return false }
             if drag == nil || resizeGesture.hasHandle { return true }
             if case .marquee? = drag { return true }
             return false
         }
         if gestureRecognizer === singlePan {
-            guard rasterSelectionTool != .wand, rasterSelectionTool != .lasso || lassoMode != .polygon else { return false }
+            guard rasterSelectionTool != .wand, rasterSelectionTool != .smart, rasterSelectionTool != .lasso || lassoMode != .polygon else { return false }
             let point = touch.location(in: self)
+            if maskBrushMode != nil { singlePanStart = point; return true }
             if cropLayerID != nil {
                 guard let artboard, let handles = cropHandles(in: LayerHierarchy(artboard.objects).rows()),
                       handles.target(at: point) != nil else { return false }
@@ -1562,7 +1667,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             singlePanStart = point
         }
         guard gestureRecognizer === doubleTap else { return true }
-        guard canEdit, pendingGestureID == nil, cropLayerID == nil else { return false }
+        guard maskBrushMode == nil, canEdit, pendingGestureID == nil, cropLayerID == nil else { return false }
         if rasterSelectionTool == .lasso && lassoMode == .polygon { return true }
         guard rasterSelectionTool == nil else { return false }
         let location = touch.location(in: self)

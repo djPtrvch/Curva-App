@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 
 extension RasterWandRegion {
@@ -7,6 +8,16 @@ extension RasterWandRegion {
         let moving = CGMutablePath()
         let small = CGMutablePath()
         guard isValid else { return (moving, small) }
+        if max(width, height) > Self.maximumDimension {
+            let scale = Double(Self.maximumDimension) / Double(max(width, height))
+            let w = max(1, Int((Double(width) * scale).rounded()))
+            let h = max(1, Int((Double(height) * scale).rounded()))
+            var preview = Data(count: w*h)
+            for y in 0..<h {
+                for x in 0..<w { preview[y*w+x] = coverage(y * height / h * width + x * width / w) }
+            }
+            return Self(width: w, height: h, bits: Data(), alpha: preview).closedContours()
+        }
         let stride = width + 1
         let steps = [1, stride, -1, -stride]
         var edges = [UInt8](repeating: 0, count: stride * (height + 1))

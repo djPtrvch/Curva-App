@@ -23,6 +23,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
     var radialAspect: Double?
     var lasso: RasterLasso?
     var edgeInset: Int?
+    var brushStrokes: [MaskBrushStroke]?
     var foregroundPNG: Data?
     var wand: RasterWandRegion?
 
@@ -42,6 +43,10 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         (shape == .lasso ? lasso?.isValid == true : lasso == nil)
+            && (brushStrokes?.allSatisfy { stroke in
+                shape == .foreground && (1...512).contains(stroke.size) && !stroke.points.isEmpty
+                    && stroke.points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }
+            } ?? true)
             && (-6...6).contains(edgeInset ?? 0)
             && (shape == .foreground ? foregroundPNG?.isEmpty == false : foregroundPNG == nil)
             && (shape == .wand ? wand?.isValid == true : wand == nil)

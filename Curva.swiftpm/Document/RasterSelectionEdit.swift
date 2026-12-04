@@ -5,7 +5,7 @@ enum LassoDrawingMode: Equatable {
 }
 
 enum RasterSelectionOperation {
-    case copy, cut, delete
+    case copy, cut, delete, createMask
 }
 
 struct RasterSelectionSnapshot: Equatable {

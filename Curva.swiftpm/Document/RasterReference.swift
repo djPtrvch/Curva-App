@@ -28,11 +28,15 @@ struct RasterReference: Codable, Equatable, Sendable {
 
     var visibleMasks: [RasterLayerMask] {
         guard let layerMask, !layerMask.bypassed else { return [] }
-        return (previousSelectionMasks ?? []) + [layerMask]
+        let stack = (previousSelectionMasks ?? []) + [layerMask]
+        if let disabled = stack.lastIndex(where: { $0.bypassed }) {
+            return Array(stack.dropFirst(disabled + 1))
+        }
+        return stack
     }
 
     mutating func applySelectionMask(_ mask: RasterLayerMask) {
-        let existing = visibleMasks
+        let existing = (previousSelectionMasks ?? []) + [layerMask].compactMap { $0 }
         previousSelectionMasks = existing.isEmpty ? nil : existing
         layerMask = mask
     }

@@ -8,23 +8,57 @@ import Vision
 
 enum ForegroundMask {
     private static let context = CIContext()
-    static func generate(for image: CGImage) throws -> Data? {
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        let request = VNGenerateForegroundInstanceMaskRequest()
-        try handler.perform([request])
-        guard let observation = request.results?.first, !observation.allInstances.isEmpty else { return nil }
-        let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
-        let mask = CIImage(cvPixelBuffer: buffer)
-        let refined = refine(mask, using: CIImage(cgImage: image))
-        let gray = CGColorSpaceCreateDeviceGray()
-        if let bitmap = context.createCGImage(refined, from: mask.extent, format: .L8,
-                                               colorSpace: gray, deferred: false),
-           let png = encode(bitmap) {
-            return png
-        }
-        let bitmap = try visionBitmap(buffer)
+    static func generate(for image: CGImage, key: String? = nil) throws -> Data? {
+        guard let region = try selection(for: image, seed: nil, key: key) else { return nil }
+        let bitmap = try RasterWandRenderer.image(for: region, inverted: false)
         guard let png = encode(bitmap) else { throw MaskError.encoding }
         return png
+    }
+
+    private static let observations: NSCache<NSString, VNInstanceMaskObservation> = {
+        let cache = NSCache<NSString, VNInstanceMaskObservation>()
+        cache.countLimit = 2
+        return cache
+    }()
+
+    static func selection(for image: CGImage, seed: PathPoint?, key: String?) throws -> RasterWandRegion? {
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        let observation: VNInstanceMaskObservation
+        if let key, let cached = observations.object(forKey: key as NSString) {
+            observation = cached
+        } else {
+            let request = VNGenerateForegroundInstanceMaskRequest()
+            try handler.perform([request])
+            guard let found = request.results?.first else { return nil }
+            observation = found
+            if let key { observations.setObject(found, forKey: key as NSString) }
+        }
+        try Task.checkCancellation()
+        var instances = observation.allInstances
+        if let seed {
+            let labels = observation.instanceMask
+            guard CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
+                  CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { throw MaskError.pixels }
+            defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
+            guard let raw = CVPixelBufferGetBaseAddress(labels) else { throw MaskError.pixels }
+            let w = CVPixelBufferGetWidth(labels), h = CVPixelBufferGetHeight(labels)
+            let label = instanceLabel(at: seed, width: w, height: h,
+                                      stride: CVPixelBufferGetBytesPerRow(labels),
+                                      bytes: UnsafeRawPointer(raw))
+            guard label > 0, instances.contains(label) else { return nil }
+            instances = IndexSet(integer: label)
+        }
+        guard !instances.isEmpty else { return nil }
+        let buffer = try observation.generateScaledMaskForImage(forInstances: instances, from: handler)
+        try Task.checkCancellation()
+        return try visionRegion(buffer, original: image)
+    }
+
+    static func instanceLabel(at seed: PathPoint, width: Int, height: Int, stride: Int,
+                              bytes: UnsafeRawPointer) -> Int {
+        let x = min(width - 1, max(0, Int(seed.x * Double(width))))
+        let y = min(height - 1, max(0, Int(seed.y * Double(height))))
+        return Int(bytes.assumingMemoryBound(to: UInt8.self)[y * stride + x])
     }
 
     private enum MaskError: LocalizedError {
@@ -47,7 +81,7 @@ enum ForegroundMask {
         return data as Data
     }
 
-    private static func visionBitmap(_ buffer: CVPixelBuffer) throws -> CGImage {
+    private static func visionRegion(_ buffer: CVPixelBuffer, original: CGImage) throws -> RasterWandRegion {
         guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw MaskError.pixels }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw MaskError.pixels }
@@ -71,32 +105,18 @@ enum ForegroundMask {
             default: throw MaskError.pixels
             }
         }
-        guard let provider = CGDataProvider(data: bytes as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
-                                  bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else { throw MaskError.pixels }
-        return image
-    }
-
-    private static func refine(_ mask: CIImage, using original: CIImage) -> CIImage {
-        // Vision and the guide both use the oriented source pixel grid.
-        guard original.extent == mask.extent else { return mask }
-        let radius = min(5, max(2, max(mask.extent.width, mask.extent.height) / 800))
-        let guided = mask.applyingFilter("CIGuidedFilter", parameters: [
-            "inputGuideImage": original,
-            kCIInputRadiusKey: radius,
-            "inputEpsilon": 0.001
-        ]).cropped(to: mask.extent)
-
-        // Reduce weak background coverage, retaining a continuous transition.
-        // f(x) = 0.8x + 0.2(3x² - 2x³) preserves solid black and white.
-        let curve = CIVector(x: 0, y: 0.8, z: 0.6, w: -0.4)
-        return guided.applyingFilter("CIColorPolynomial", parameters: [
-            "inputRedCoefficients": curve, "inputGreenCoefficients": curve,
-            "inputBlueCoefficients": curve
-        ])
+        if original.width == width, original.height == height,
+           let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let guide = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                 bytesPerRow: width * 4, space: space,
+                                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+           let pixels = guide.data {
+            guide.draw(original, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            let rgba = UnsafeBufferPointer(start: pixels.assumingMemoryBound(to: UInt8.self), count: width * height * 4)
+            bytes = withExtendedLifetime(guide) { EdgeMatting.refine(bytes, rgba: rgba, width: width, height: height) }
+        }
+        try Task.checkCancellation()
+        return RasterWandRegion(width: width, height: height, bits: Data(), alpha: bytes)
     }
 
     private static let cache = NSCache<NSData, NSCache<NSNumber, CGImage>>()

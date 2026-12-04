@@ -17,7 +17,49 @@ enum RasterChecks {
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
         let clipboard = await checkRasterSelectionClipboard(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard]
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSmartAlpha(), checkMaskBrush()]
+    }
+
+    private static func checkSmartAlpha() -> ProbeResult {
+        let w = 1536
+        let ramp = Data((0..<w).map { UInt8($0 % 256) })
+        let region = RasterWandRegion(width: w, height: 1, bits: Data(), alpha: ramp)
+        let binary = RasterWandRegion(width: 2, height: 1, bits: Data([1]))
+        let added = region.combining(binary, mode: .add)
+        let removed = region.combining(binary, mode: .subtract)
+        let inverse = region.inverted(inside: RasterCrop())
+        let mask = RasterSelectionRegion.wand(region).mask(inverted: false)
+        let stored = try? JSONEncoder().encode(mask)
+        let reopened = stored.flatMap { try? JSONDecoder().decode(RasterLayerMask.self, from: $0) }
+        let labels = Data([0, 1, 99, 2, 0, 99])
+        let target = labels.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int in
+            guard let base = bytes.baseAddress else { return -1 }
+            return ForegroundMask.instanceLabel(at: PathPoint(CGPoint(x: 0.1, y: 0.8)),
+                                                width: 2, height: 2, stride: 3, bytes: base)
+        }
+        let passed = target == 2 && mask.isValid && reopened == mask && added?.coverage(50) == 255
+            && removed?.coverage(50) == 0 && removed?.coverage(801) == ramp[801]
+            && inverse?.coverage(50) == 205
+        return ProbeResult("Smart selection alpha", passed, "1536 px, 256 alpha levels, mixed selections and persistence.")
+    }
+
+    private static func checkMaskBrush() -> ProbeResult {
+        do {
+            let ref = try RasterIO.prepare(fixture(format: .png)).reference
+            let region = RasterWandRegion(width: 32, height: 16, bits: Data(), alpha: Data(repeating: 255, count: 512))
+            let base = try RasterWandRenderer.image(for: region, inverted: false)
+            let point = PathPoint(CGPoint(x: 0.5, y: 0.5))
+            let erase = MaskBrushStroke(mode: .erase, size: 8, points: [point])
+            let restore = MaskBrushStroke(mode: .restore, size: 8, points: [point])
+            func center(_ strokes: [MaskBrushStroke]) throws -> UInt8? {
+                let image = try RasterMaskBrush.render(base: base, strokes: strokes, reference: ref, width: 32, height: 16)
+                guard let data = image.dataProvider?.data else { return nil }
+                return CFDataGetBytePtr(data)[8 * image.bytesPerRow + 16]
+            }
+            let hidden = try center([erase])
+            let visible = try center([erase, restore])
+            return ProbeResult("Erase and restore mask", hidden == 0 && visible == 255, "Two strokes change only mask coverage.")
+        } catch { return ProbeResult("Erase and restore mask", false, error.localizedDescription) }
     }
 
     private static func checkOrientation(in root: URL) -> ProbeResult {

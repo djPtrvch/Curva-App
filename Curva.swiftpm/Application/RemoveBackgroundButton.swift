@@ -25,10 +25,11 @@ struct RemoveBackgroundButton: View {
             guard running else { return }
             do {
                 let url = await originalURL(reference)
-                let data = try await Task.detached(priority: .userInitiated) { [reference] in
+                let worker = Task.detached(priority: .userInitiated) { [reference] in
                     let image = try RasterIO.image(at: url, reference: reference, preview: false)
-                    return try ForegroundMask.generate(for: image)
-                }.value
+                    return try ForegroundMask.generate(for: image, key: reference.sha256)
+                }
+                let data = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }
                 if let data { apply(data) }
                 else { message = "No foreground found." }

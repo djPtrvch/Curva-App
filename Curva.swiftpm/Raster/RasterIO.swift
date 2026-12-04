@@ -72,7 +72,7 @@ enum RasterIO {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func image(at url: URL, reference: RasterReference, preview: Bool) throws -> CGImage {
+    static func image(at url: URL, reference: RasterReference, preview: Bool, previewLimit: Int = 1024) throws -> CGImage {
         let source: CGImageSource?
         if preview {
             source = CGImageSourceCreateWithURL(url as CFURL, nil)
@@ -81,7 +81,7 @@ enum RasterIO {
                   checksum(data) == reference.sha256 else { throw RasterError.invalidOriginal }
             source = CGImageSourceCreateWithData(data as CFData, nil)
         }
-        let maxDimension = preview ? 1024 : max(reference.width, reference.height)
+        let maxDimension = preview ? previewLimit : max(reference.width, reference.height)
         guard let source, let image = orientedImage(source, maxDimension: maxDimension) else {
             throw RasterError.invalidOriginal
         }
