@@ -17,7 +17,21 @@ enum RasterChecks {
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
         let clipboard = await checkRasterSelectionClipboard(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSmartAlpha(), checkMaskBrush()]
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSmartAlpha(), checkMaskBrush(), checkEdgeNoise()]
+    }
+
+    private static func checkEdgeNoise() -> ProbeResult {
+        let w = 33, h = 25
+        let rgba = [UInt8](repeating: 120, count: w*h*4)
+        var mask = Data(count: w*h)
+        for y in 0..<h {
+            for x in 16..<w { mask[y*w+x] = 255 }
+        }
+        let tooth = 12*w+15
+        mask[tooth] = 255
+        let result = rgba.withUnsafeBufferPointer { EdgeMatting.refine(mask, rgba: $0, width: w, height: h) }
+        let ok = result[tooth] < mask[tooth] && result[12*w+20] == 255 && result[12*w+10] == 0
+        return ProbeResult("Silhouette edge noise", ok, "An isolated protrusion is attenuated; distant coverage is preserved.")
     }
 
     private static func checkSmartAlpha() -> ProbeResult {

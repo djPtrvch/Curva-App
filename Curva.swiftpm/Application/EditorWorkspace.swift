@@ -115,15 +115,13 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let railColumns = Self.railColumns(height: geometry.size.height, brushProfile: pathMode == .brush)
-            let railWidth = Self.toolRailWidth * CGFloat(railColumns)
             let panelWidth = min(264, geometry.size.width * 0.72)
             let panelBesideHeader = geometry.size.width >= 960
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    toolRail(columns: railColumns)
+                    toolRail
                     VStack(spacing: 0) {
-                        header(panelBesideHeader, railWidth)
+                        header(panelBesideHeader, Self.toolRailWidth)
                         canvasArea
                             .overlay(alignment: .trailing) {
                                 if !panelBesideHeader, let panel {
@@ -202,18 +200,23 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         }
     }
 
-    static func railColumns(height: CGFloat, brushProfile: Bool) -> Int {
-        let count = brushProfile ? 15 : 14
-        let rows = max(1, Int((height - 145) / 50))
-        return min(4, (count + rows - 1) / rows)
-    }
-
-    private func toolRail(columns: Int) -> some View {
+    private var toolRail: some View {
         VStack(spacing: 0) {
             backButton.frame(maxWidth: .infinity, minHeight: 50)
-            tools(columns: columns)
+            GeometryReader { area in
+                let count = pathMode == .brush ? 15 : 14
+                // Three dividers, four points of inset at each end.
+                let available = max(1, area.size.height - 11)
+                let gap = max(0, min(4, (available - CGFloat(count) * 44) / CGFloat(count + 2)))
+                let row = min(46, (available - CGFloat(count + 2) * gap) / CGFloat(count))
+                let scale = min(1, row / 36)
+                tools(gap: gap)
+                    .environment(\.railRowHeight, max(36, row))
+                    .scaleEffect(scale, anchor: .top)
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
         }
-        .frame(width: Self.toolRailWidth * CGFloat(columns))
+        .frame(width: Self.toolRailWidth)
         .frame(maxHeight: .infinity)
         .background {
             Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top)
@@ -275,77 +278,74 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         }
     }
 
-    private func tools(columns: Int) -> some View {
-        ScrollView {
-            ToolRailLayout(columns: columns) {
-                toolButton("Select", caption: "Select", symbol: "cursorarrow",
-                           active: pathMode == .select && !selectingMultiple
-                               && activeRasterSelectionLayer == nil) {
-                    cancelRasterSelection()
-                    if selectingMultiple { toggleMultipleSelection() }
-                    setPathMode(.select)
-                }
-                toolButton("Select Multiple", caption: "Multi", symbol: "checkmark.circle", active: selectingMultiple) {
-                    if !selectingMultiple { toggleMultipleSelection() }
-                    setPathMode(.select)
-                }
-                rasterToolButton(.lasso, caption: "Lasso", symbol: "lasso")
-                rasterToolButton(.wand, caption: "Wand", symbol: "wand.and.stars")
-                rasterToolButton(.smart, caption: "Smart", symbol: "viewfinder")
-                if columns == 1 { Divider().padding(.horizontal, 9) }
-                toolButton("Pen", caption: "Pen", active: pathMode == .pen, icon: {
-                    PenNibIcon()
-                }) {
-                    setPathMode(pathMode == .pen ? .select : .pen)
-                }
-                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
-                toolButton("Pencil", caption: "Pencil", symbol: EditorSymbols.pencil, active: pathMode == .pencil) {
-                    setPathMode(pathMode == .pencil ? .select : .pencil)
-                }
-                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
-                toolButton("Vector Brush", caption: "Brush", symbol: EditorSymbols.brush, active: pathMode == .brush) {
-                    setPathMode(pathMode == .brush ? .select : .brush)
-                }
-                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
-                if pathMode == .brush { brushProfileMenu }
-                toolButton("Vector Eraser", caption: "Eraser", symbol: EditorSymbols.eraser, active: pathMode == .eraser) {
-                    setPathMode(pathMode == .eraser ? .select : .eraser)
-                }
-                toolButton("Knife", caption: "Knife", symbol: EditorSymbols.knife, active: pathMode == .knife) {
-                    setPathMode(pathMode == .knife ? .select : .knife)
-                }
-                .disabled(pathMode != .knife && (selectingMultiple || selected == nil || selected?.kind == .image
-                    || selected?.kind == .text || selected?.kind == .group || hierarchy.isLocked(selection)))
-                toolButton("Warp", caption: "Warp", symbol: EditorSymbols.warp, active: pathMode == .warp) {
-                    setPathMode(pathMode == .warp ? .select : .warp)
-                }
-                .disabled(pathMode != .warp && !canWarpSelection)
-                toolButton("Node Tool", caption: "Nodes", symbol: EditorSymbols.nodes, active: pathMode == .nodes) {
-                    setPathMode(pathMode == .nodes ? .select : .nodes)
-                }
-                if columns == 1 { Divider().padding(.horizontal, 9) }
-                Menu {
-                    ForEach(ShapeKind.allCases.filter { $0 != .image && $0 != .text && $0 != .group && $0 != .path }) { shape in
-                        Button(shape.rawValue, systemImage: shape.symbol) { insert(shape) }
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "square.on.circle").font(.system(size: 18, weight: .medium))
-                        Text("Shapes").font(.caption2)
-                    }
-                    .frame(width: 52, height: 46)
-                }
-                .foregroundStyle(.primary)
-                .accessibilityLabel("Shapes")
-                .disabled(busy || hierarchy.isLocked(artboard.insertionParent(for: selection)))
-                if columns == 1 { Divider().padding(.horizontal, 9) }
-                toolButton("Add Text", caption: "Text", symbol: "textformat", active: false) { insert(.text) }
-                    .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+    private func tools(gap: CGFloat) -> some View {
+        VStack(spacing: gap) {
+            toolButton("Select", caption: "Select", symbol: "cursorarrow",
+                       active: pathMode == .select && !selectingMultiple
+                           && activeRasterSelectionLayer == nil) {
+                cancelRasterSelection()
+                if selectingMultiple { toggleMultipleSelection() }
+                setPathMode(.select)
             }
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
+            toolButton("Select Multiple", caption: "Multi", symbol: "checkmark.circle", active: selectingMultiple) {
+                if !selectingMultiple { toggleMultipleSelection() }
+                setPathMode(.select)
+            }
+            rasterToolButton(.lasso, caption: "Lasso", symbol: "lasso")
+            rasterToolButton(.wand, caption: "Wand", symbol: "wand.and.stars")
+            rasterToolButton(.smart, caption: "Smart", symbol: "viewfinder")
+            Divider().frame(height: 1).padding(.horizontal, 9)
+            toolButton("Pen", caption: "Pen", active: pathMode == .pen, icon: {
+                PenNibIcon()
+            }) {
+                setPathMode(pathMode == .pen ? .select : .pen)
+            }
+            .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+            toolButton("Pencil", caption: "Pencil", symbol: EditorSymbols.pencil, active: pathMode == .pencil) {
+                setPathMode(pathMode == .pencil ? .select : .pencil)
+            }
+            .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+            toolButton("Vector Brush", caption: "Brush", symbol: EditorSymbols.brush, active: pathMode == .brush) {
+                setPathMode(pathMode == .brush ? .select : .brush)
+            }
+            .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+            if pathMode == .brush { brushProfileMenu }
+            toolButton("Vector Eraser", caption: "Eraser", symbol: EditorSymbols.eraser, active: pathMode == .eraser) {
+                setPathMode(pathMode == .eraser ? .select : .eraser)
+            }
+            toolButton("Knife", caption: "Knife", symbol: EditorSymbols.knife, active: pathMode == .knife) {
+                setPathMode(pathMode == .knife ? .select : .knife)
+            }
+            .disabled(pathMode != .knife && (selectingMultiple || selected == nil || selected?.kind == .image
+                || selected?.kind == .text || selected?.kind == .group || hierarchy.isLocked(selection)))
+            toolButton("Warp", caption: "Warp", symbol: EditorSymbols.warp, active: pathMode == .warp) {
+                setPathMode(pathMode == .warp ? .select : .warp)
+            }
+            .disabled(pathMode != .warp && !canWarpSelection)
+            toolButton("Node Tool", caption: "Nodes", symbol: EditorSymbols.nodes, active: pathMode == .nodes) {
+                setPathMode(pathMode == .nodes ? .select : .nodes)
+            }
+            Divider().frame(height: 1).padding(.horizontal, 9)
+            Menu {
+                ForEach(ShapeKind.allCases.filter { $0 != .image && $0 != .text && $0 != .group && $0 != .path }) { shape in
+                    Button(shape.rawValue, systemImage: shape.symbol) { insert(shape) }
+                }
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "square.on.circle").font(.system(size: 18, weight: .medium))
+                    Text("Shapes").font(.caption2)
+                }
+                .modifier(RailRow())
+            }
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Shapes")
+            .disabled(busy || hierarchy.isLocked(artboard.insertionParent(for: selection)))
+            Divider().frame(height: 1).padding(.horizontal, 9)
+            toolButton("Add Text", caption: "Text", symbol: "textformat", active: false) { insert(.text) }
+                .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
         }
-        .scrollIndicators(.hidden)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
         .tint(.white)
     }
 
@@ -356,7 +356,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         } label: {
             BrushProfileThumbnail(profile: profile)
                 .frame(width: 42, height: 34)
-                .frame(width: 52, height: 46)
+                .modifier(RailRow())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Brush Type")
@@ -389,7 +389,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 Text(caption).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(.primary)
-            .frame(width: 52, height: 46)
+            .modifier(RailRow())
             .background(active ? Color.white.opacity(0.15) : .clear,
                         in: RoundedRectangle(cornerRadius: 9))
         }
@@ -1293,5 +1293,23 @@ private struct TransformFields: View {
 
     private static func values(_ object: CanvasObject) -> [Double] {
         [object.x, object.y, object.width, object.height, object.rotation]
+    }
+}
+
+private struct RailRowHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 46
+}
+
+private extension EnvironmentValues {
+    var railRowHeight: CGFloat {
+        get { self[RailRowHeightKey.self] }
+        set { self[RailRowHeightKey.self] = newValue }
+    }
+}
+
+private struct RailRow: ViewModifier {
+    @Environment(\.railRowHeight) private var height
+    func body(content: Content) -> some View {
+        content.frame(width: 52, height: height)
     }
 }
