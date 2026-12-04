@@ -734,8 +734,8 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     }
 
     private func invertRasterSelection() {
-        guard let rasterSelection, let raster = selected?.raster, let image = images[raster.id],
-              let region = rasterSelection.rasterized(width: image.width, height: image.height) else { return }
+        guard let selection = rasterSelection, let raster = selected?.raster, let image = images[raster.id],
+              let region = selection.rasterized(width: image.width, height: image.height) else { return }
         rasterSelection = region.inverted(inside: raster.crop).map(RasterSelectionRegion.wand)
         rasterSelectionMode = .replace
         selectionReset = UUID()

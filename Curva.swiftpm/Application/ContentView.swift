@@ -220,7 +220,7 @@ struct ContentView: View {
                 editorHeader(for: session, singleRow: singleRow, railWidth: railWidth)
             },
             select: { selection = $0 },
-            edit: { action in finishLiveEdit { editCanvas(action) } },
+            edit: { action in finishLiveEdit(then: { editCanvas(action) }) },
             preview: previewLayer,
             interaction: updateInspectorInteraction,
             pathMode: $pathMode, penDraft: $penDraft,
@@ -298,7 +298,7 @@ struct ContentView: View {
                 .accessibilityHeading(.h1)
                 .accessibilityLabel(Text(name))
             Button {
-                finishLiveEdit { nameRequest = .rename(name) }
+                finishLiveEdit(then: { nameRequest = .rename(name) })
             } label: {
                 Label("Rename Project", systemImage: EditorSymbols.pencil)
                     .labelStyle(.iconOnly)
@@ -317,7 +317,7 @@ struct ContentView: View {
         return HStack(spacing: 2) {
             Button {
                 if pathMode == .pen { penDraft.undo() }
-                else { finishLiveEdit { apply(.undo) } }
+                else { finishLiveEdit(then: { apply(.undo) }) }
             } label: {
                 Label("Undo", systemImage: "arrow.uturn.backward")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
@@ -343,7 +343,7 @@ struct ContentView: View {
             }
             .popover(isPresented: $showingCanvasAids) {
                 CanvasAidPanel(artboard: board, busy: editorBusy) { aids in
-                    finishLiveEdit { editCanvas(.canvasAids(aids)) }
+                    finishLiveEdit(then: { editCanvas(.canvasAids(aids)) })
                 }
                 .frame(minWidth: 300, idealWidth: 330, minHeight: 390, idealHeight: 475)
                 .presentationCompactAdaptation(.sheet)
@@ -365,7 +365,7 @@ struct ContentView: View {
             artboardMenu(for: session.project.document).frame(width: buttonWidth, height: 42)
 
             Button {
-                finishLiveEdit { exportPresented = true }
+                finishLiveEdit(then: { exportPresented = true })
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
@@ -373,8 +373,8 @@ struct ContentView: View {
             .disabled(editorBusy)
 
             Menu {
-                Button("Import from Photos", systemImage: "photo") { finishLiveEdit { importingPhotos = true } }
-                Button("Import from Files", systemImage: "folder") { finishLiveEdit { importingFiles = true } }
+                Button("Import from Photos", systemImage: "photo") { finishLiveEdit(then: { importingPhotos = true }) }
+                Button("Import from Files", systemImage: "folder") { finishLiveEdit(then: { importingFiles = true }) }
             } label: {
                 Label("Import", systemImage: EditorSymbols.importImage)
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
@@ -382,7 +382,7 @@ struct ContentView: View {
             .disabled(editorBusy)
 
             Button {
-                finishLiveEdit { showingSettings = true }
+                finishLiveEdit(then: { showingSettings = true })
             } label: {
                 Label("Settings", systemImage: "gearshape")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
@@ -403,7 +403,7 @@ struct ContentView: View {
         return Menu {
             ForEach(document.artboards, id: \.id) { board in
                 Button {
-                    finishLiveEdit {
+                    finishLiveEdit(then: {
                         if activeArtboard != board.id {
                             pathMode = .select
                             penDraft = PenDraft()
@@ -411,24 +411,24 @@ struct ContentView: View {
                         activeArtboard = board.id
                         zoom = CanvasZoom(mode: .fit)
                         selection = nil
-                    }
+                    })
                 } label: {
                     Label(board.displayName, systemImage: board.id == current.id ? "checkmark" : "rectangle")
                 }
             }
             Divider()
             Button("New Artboard", systemImage: "plus") {
-                finishLiveEdit { artboardRequest = .new }
+                finishLiveEdit(then: { artboardRequest = .new })
             }
             Button("Artboard Settings", systemImage: "slider.horizontal.3") {
-                finishLiveEdit {
+                finishLiveEdit(then: {
                     if let document = session?.project.document {
                         artboardRequest = .edit(currentArtboard(in: document))
                     }
-                }
+                })
             }
             Button(role: .destructive) {
-                finishLiveEdit { deleteArtboard(current.id) }
+                finishLiveEdit(then: { deleteArtboard(current.id) })
             } label: {
                 Label("Delete Artboard", systemImage: "trash")
             }
@@ -536,7 +536,7 @@ struct ContentView: View {
 
     private func closeProjectIfReady() {
         guard closingProject, !busy else { return }
-        finishLiveEdit(onFailure: { closingProject = false }) {
+        finishLiveEdit(onFailure: { closingProject = false }, then: {
             closingProject = false
             session = nil
             pathMode = .select
@@ -549,7 +549,7 @@ struct ContentView: View {
             rasterSelectionRestoration = nil
             previews = [:]
             Task { await refresh() }
-        }
+        })
     }
 
     private var autosaveID: UUID? {
@@ -572,7 +572,7 @@ struct ContentView: View {
         let hierarchy = LayerHierarchy(board.objects)
         guard let original = hierarchy.byID[object.id], !hierarchy.isLocked(object.id) else { return }
         if let liveEdit, liveEdit.object.id != object.id || liveEdit.artboardID != board.id {
-            finishLiveEdit { previewLayer(object) }
+            finishLiveEdit(then: { previewLayer(object) })
             return
         }
         let displayed = liveEdit?.object ?? original
@@ -621,7 +621,7 @@ struct ContentView: View {
     }
 
     private func commitCanvasGesture(_ edit: CanvasGestureEdit, completion: @escaping (Bool) -> Void) {
-        finishLiveEdit(onFailure: { completion(false) }) {
+        finishLiveEdit(onFailure: { completion(false) }, then: {
             guard var document = session?.project.document else {
                 completion(false)
                 return
@@ -692,7 +692,7 @@ struct ContentView: View {
                 return
             }
             apply(.change(document, focus), onFailure: { completion(false) }, then: { completion(true) })
-        }
+        })
     }
 
     private func editCanvas(_ edit: CanvasEdit) {
