@@ -32,11 +32,12 @@ struct StrokeWidthSlider: View {
     var body: some View {
         HStack(spacing: 6) {
             lineMark(2)
-            Slider(value: position, in: 1...sqrt(ShapeStroke.maximumDrawingWidth), onEditingChanged: { adjusting = $0 })
-                .accessibilityLabel(title)
-                .accessibilityValue(Text("\(Int(width)) pixels"))
-                .tint(Color(white: 0.59))
-                .frame(width: 172, height: 44)
+            PrecisionAdjustmentSlider(
+                title: title, value: position, range: 1...sqrt(ShapeStroke.maximumDrawingWidth),
+                step: nil, onEditing: { adjusting = $0 }, precise: false,
+                spokenValue: "\(Int(width)) pixels"
+            )
+            .frame(width: 172, height: 44)
             lineMark(6)
             Text("\(Int(width).formatted()) px")
                 .font(.caption.monospacedDigit())

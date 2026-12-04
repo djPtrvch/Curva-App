@@ -2,6 +2,8 @@ import Foundation
 
 enum InspectorInteraction: Hashable {
     case imageAdjustment(ImageAdjustments.Control)
+    case imageCurve
+    case rasterMaskHandle
     case transform, shapeGeometry, text, appearanceField, appearanceColor, opacity, gradientStop, gradientStopColor, gradientHandle, effectSlider
 }
 

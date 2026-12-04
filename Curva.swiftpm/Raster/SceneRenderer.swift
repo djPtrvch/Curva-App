@@ -9,6 +9,7 @@ enum SceneRenderer {
         in context: CGContext,
         background: ObjectColor?,
         previews: [UUID: CanvasObject] = [:],
+        rasterPreview: ((UUID, RasterReference, CGImage) -> CGImage)? = nil,
         image: (RasterReference) throws -> CGImage?
     ) throws {
         context.saveGState()
@@ -22,7 +23,7 @@ enum SceneRenderer {
         context.interpolationQuality = .high
         let hierarchy = LayerHierarchy(artboard.objects)
         for root in hierarchy.directChildren(of: nil) {
-            try drawLayer(root, hierarchy: hierarchy, previews: previews, in: context, image: image)
+            try drawLayer(root, hierarchy: hierarchy, previews: previews, in: context, rasterPreview: rasterPreview, image: image)
         }
     }
 
@@ -77,7 +78,8 @@ enum SceneRenderer {
 
     private static func drawLayer(
         _ original: CanvasObject, hierarchy: LayerHierarchy, previews: [UUID: CanvasObject],
-        in context: CGContext, image: (RasterReference) throws -> CGImage?
+        in context: CGContext, rasterPreview: ((UUID, RasterReference, CGImage) -> CGImage)? = nil,
+        image: (RasterReference) throws -> CGImage?
     ) throws {
         let object = previews[original.id] ?? original
         let style = object.style ?? .fallback(for: object)
@@ -101,12 +103,17 @@ enum SceneRenderer {
             }
             if object.kind == .group {
                 for child in children {
-                    try drawLayer(child, hierarchy: hierarchy, previews: previews, in: target, image: image)
+                    try drawLayer(child, hierarchy: hierarchy, previews: previews, in: target, rasterPreview: rasterPreview, image: image)
                 }
             } else if let reference = object.raster {
                 if let bitmap = try image(reference) {
-                    let adjusted = try RasterAdjustmentRenderer.render(bitmap, reference: reference)
-                    drawImage(adjusted, object: object, crop: reference.crop, in: target)
+                    let adjusted: CGImage
+                    if let rasterPreview {
+                        adjusted = rasterPreview(object.id, reference, bitmap)
+                    } else {
+                        adjusted = try RasterAdjustmentRenderer.render(bitmap, reference: reference)
+                    }
+                    try drawImage(adjusted, object: object, reference: reference, in: target)
                 }
             } else if let text = object.text {
                 drawText(text, object: object, style: style, in: target)
@@ -259,8 +266,10 @@ enum SceneRenderer {
         let positions = stops.map { CGFloat($0.position) }
         guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: positions) else { return }
         if mode == .radial {
-            context.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
-                                       endCenter: center, endRadius: radius * scale, options: .drawsAfterEndLocation)
+            context.translateBy(x: center.x, y: center.y)
+            context.scaleBy(x: CGFloat(value.radialAspect ?? 1), y: 1)
+            context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0,
+                                       endCenter: .zero, endRadius: radius * scale, options: .drawsAfterEndLocation)
         } else {
             let x = cos(geometry.angle)
             let y = sin(geometry.angle)
@@ -365,20 +374,34 @@ enum SceneRenderer {
         target.restoreGState()
     }
 
-    private static func drawImage(_ image: CGImage, object: CanvasObject, crop: RasterCrop, in context: CGContext) {
+    private static func drawImage(_ image: CGImage, object: CanvasObject, reference: RasterReference,
+                                  in context: CGContext) throws {
         let frame = object.localFrame
-        let sourceWidth = frame.width / CGFloat(1 - crop.left - crop.right)
-        let sourceHeight = frame.height / CGFloat(1 - crop.top - crop.bottom)
-        let sourceX = frame.minX - sourceWidth * CGFloat(crop.left)
-        let sourceTop = frame.minY - sourceHeight * CGFloat(crop.top)
-
+        let source = reference.sourceFrame(in: frame)
         context.saveGState()
+        defer { context.restoreGState() }
         context.concatenate(object.documentTransform)
         context.clip(to: frame)
-        context.translateBy(x: sourceX, y: sourceTop + sourceHeight)
+        let mask: RasterLayerMask? = reference.layerMask.flatMap { $0.bypassed ? nil : $0 }
+        if let mask, let lasso = mask.lasso {
+            let coverage = CGMutablePath()
+            if mask.inverted { coverage.addRect(source) }
+            coverage.addPath(lasso.path(in: source))
+            context.addPath(coverage)
+            context.clip(using: .evenOdd)
+        }
+
+        context.translateBy(x: source.minX, y: source.maxY)
         context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: sourceWidth, height: sourceHeight))
-        context.restoreGState()
+        let sourceFrame = CGRect(origin: .zero, size: source.size)
+        if let mask, let wand = mask.wand {
+            let bitmap = try RasterWandRenderer.image(for: wand, inverted: mask.inverted)
+            context.clip(to: sourceFrame, mask: bitmap)
+        } else if let mask, mask.lasso == nil {
+            let bitmap = try RasterLayerMaskRenderer.image(for: mask)
+            context.clip(to: sourceFrame, mask: bitmap)
+        }
+        context.draw(image, in: sourceFrame)
     }
 }
 

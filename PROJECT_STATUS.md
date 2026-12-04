@@ -10,7 +10,9 @@
 
 **Завершённый этап — 08 · Text Engine.** Владелец принял Build 63 на iPad 3 декабря 2026 года. В Swift Playgrounds зафиксировано **44 PASS** на iPadOS 27.2.1, Compiler ≥ 6.2 · Swift language 5.x. [Отчёт Build 63](TEST_REPORT_STAGE_08_BUILD_63.txt) · [Архив Build 63](https://raw.githubusercontent.com/djPtrvch/Curva-App/docs/stage-08-handoff/CURVA_STAGE_08_BUILD_63_HANDOFF.zip)
 
-**На приёмке — 09 · Raster Engine, Build 71.** Владелец подтвердил ручную работу Build 70. В отчёте Swift Playgrounds на iPadOS 27.2.1 зафиксировано 47 PASS и 1 FAIL. Привязка угловых ручек, пропорциональное масштабирование, Crop и базовый растровый импорт/экспорт прошли. Проверка обхода коррекции вернула `Bypass: false`. Build 71 сравнивает экспорт с обходом с экспортом того же слоя до коррекции и проверяет восстановление флага обхода после открытия проекта. Схема v22 читает v1–v21. Переход к Stage 10 ожидает повторного Run на iPad. [Отчёт Build 70](TEST_REPORT_STAGE_09_BUILD_70.txt) · [Сценарий Build 71](README.md#что-проверить-на-ipad)
+**Завершённый этап — 09 · Raster Engine. Принята сборка 74.** Владелец подтвердил ручную проверку на iPad. Диагностика Swift Playgrounds на iPadOS 27.2.1 показала **48 PASS**, включая **Image adjustments round-trip** с `Matches original: true`. Привязка, пропорциональное масштабирование, Crop, импорт и экспорт проверены. Layers и Inspector используют одну правую панель. Схема v22 читает v1–v21. [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt)
+
+**В работе — 10 · Advanced Image Editing, Build 90.** Lasso и Wand используют прямые действия +, −, Keep, Hide и Deselect в нижней панели. Оба инструмента показывают статичный пунктир. У Lasso добавление и вычитание работают для нарисованных контуров, у Wand — для связанных областей цвета. Схема v31 читает v1–v30. Run и ручная проверка Build 90 на iPad ожидаются. [Сценарий Build 90](README.md#что-проверить-на-ipad)
 
 Редактируемый текст поддерживает начертание, интервалы, выравнивание, сплошную и градиентную заливки, обводку, тень и прозрачность. Цветные эмодзи рисуются штатными средствами Core Text. Для SF Symbols на этапе 08 используется интерфейс Curva. Вставка символов в экспортируемое пользовательское оформление требует проверки условий для соответствующих символов и сценариев использования. [Рекомендации Apple](https://developer.apple.com/design/human-interface-guidelines/sf-symbols)
 
@@ -26,7 +28,7 @@
 
 ## Порядок работ
 
-1. **Этап 09 · Raster Engine.** Проверить импорт PNG/JPEG, обрезку и трансформации. Добавить базовые коррекции по § 14 с сохранением оригинала. [Handoff](HANDOFF.md) · [Спецификация](SPECIFICATION.md)
+1. **Этап 10 · Advanced Image Editing.** Начать с Curves, Levels и HSL. [Handoff](HANDOFF.md)
 
 ## Сведения о сборках
 

@@ -59,6 +59,7 @@ struct ShapeGradient: Codable, Equatable, Sendable {
     var centerX: Double?
     var centerY: Double?
     var radiusScale: Double?
+    var radialAspect: Double?
     var stops: [GradientStop]?
 
     // Fixed identities keep the implicit endpoints stable until the first edit.
@@ -76,7 +77,7 @@ struct ShapeGradient: Codable, Equatable, Sendable {
     var hasLegacyGradientEdits: Bool {
         first != .blue || middle != .purple || last != .orange || midpoint != 0.5
             || customFirst != nil || customMiddle != nil || customLast != nil
-            || angle != 0 || centerX != nil || centerY != nil || radiusScale != nil
+            || angle != 0 || centerX != nil || centerY != nil || radiusScale != nil || radialAspect != nil
     }
 
     mutating func preserveLegacyStops() {
@@ -177,6 +178,7 @@ struct ShapeGradient: Codable, Equatable, Sendable {
     var isValid: Bool {
         validStops && angle.isFinite && abs(angle) <= 3600 && midpoint.isFinite && (0.01...0.99).contains(midpoint)
             && (radiusScale.map { $0.isFinite && Self.scaleRange.contains($0) } ?? true)
+            && RadialAspect.range.contains(radialAspect ?? 1)
             && [customFirst, customMiddle, customLast].allSatisfy { $0?.isValid ?? true }
             && [centerX, centerY].allSatisfy { value in
                 value.map { $0.isFinite && (0...1).contains($0) } ?? true

@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 struct RasterCrop: Codable, Equatable, Sendable {
     var left = 0.0
@@ -20,11 +21,20 @@ struct RasterReference: Codable, Equatable, Sendable {
     let sha256: String
     var crop = RasterCrop()
     var adjustments: ImageAdjustments?
+    var layerMask: RasterLayerMask?
 
     var filename: String { "\(id.uuidString).\(format.fileExtension)" }
 
+    func sourceFrame(in frame: CGRect) -> CGRect {
+        let width = frame.width / CGFloat(1 - crop.left - crop.right)
+        let height = frame.height / CGFloat(1 - crop.top - crop.bottom)
+        return CGRect(x: frame.minX - width * CGFloat(crop.left), y: frame.minY - height * CGFloat(crop.top),
+                      width: width, height: height)
+    }
+
     var isValid: Bool {
         width > 0 && height > 0 && sha256.count == 64 && crop.isValid && adjustments?.isValid != false
+            && layerMask?.isValid != false
     }
 }
 

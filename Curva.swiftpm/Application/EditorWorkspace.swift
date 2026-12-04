@@ -33,7 +33,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     let zoom: CanvasZoom
     let busy: Bool
     let backButton: BackButton
-    let header: Header
+    let header: (Bool, CGFloat) -> Header
     let select: (UUID?) -> Void
     let edit: (CanvasEdit) -> Void
     let preview: (CanvasObject) -> Void
@@ -45,6 +45,13 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     @State private var panel: Panel?
     @State private var fontPickerLayerID: UUID?
     @State private var cropLayerID: UUID?
+    @State private var rasterSelectionLayerID: UUID?
+    @State private var rasterSelection: RasterSelectionRegion?
+    @State private var rasterSelectionTool: RasterSelectionTool?
+    @State private var magneticLasso = false
+    @State private var rasterSelectionMode = RasterSelectionMode.replace
+    @State private var wandPending = false
+    @State private var selectionReset = UUID()
     @State private var textOutlineMessage: String?
     @State private var collapsedGroups: Set<UUID> = []
     @State private var selectingMultiple = false
@@ -83,32 +90,52 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         return cropLayerID
     }
 
+    private var activeRasterSelectionLayer: UUID? {
+        guard pathMode == .select, !selectingMultiple, cropLayerID == nil,
+              let id = rasterSelectionLayerID, selected?.id == id, selected?.raster != nil,
+              let row = hierarchy.rows().first(where: { $0.id == id }),
+              !row.hidden, !row.locked else { return nil }
+        return id
+    }
+
     private var editingGradient: Bool {
         guard pathMode == .select, !selectingMultiple else { return false }
         let fill = selected?.style?.fill
         return fill == .linear || fill == .radial
     }
 
+    private static var toolRailWidth: CGFloat { 62 }
+
     var body: some View {
         GeometryReader { geometry in
             let panelWidth = min(264, geometry.size.width * 0.72)
+            let panelBesideHeader = geometry.size.width >= 960
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     toolRail
                     VStack(spacing: 0) {
-                        header
+                        header(panelBesideHeader, Self.toolRailWidth)
                         canvasArea
                             .overlay(alignment: .trailing) {
-                                if let panel { detailPanel(panel).frame(width: panelWidth) }
+                                if !panelBesideHeader, let panel {
+                                    detailPanel(panel).frame(width: panelWidth)
+                                }
                             }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .trailing) {
+                        if panelBesideHeader, let panel {
+                            detailPanel(panel).frame(width: panelWidth)
+                        }
+                    }
                 }
                 Divider()
                 footer(panelWidth: panelWidth)
+                    .padding(.bottom, -6)
             }
         }
         .onChange(of: artboard.id) { _, _ in
+            cancelRasterSelection()
             fontPickerLayerID = nil
             setPathMode(.select)
         }
@@ -119,6 +146,9 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         }
         .onChange(of: pathMode) { _, mode in
             if mode != .select { cropLayerID = nil }
+        }
+        .onChange(of: activeRasterSelectionLayer) { _, id in
+            if id == nil { cancelRasterSelection() }
         }
         .onChange(of: activeCropLayer) { _, id in
             if id == nil, pathMode == .select { cropLayerID = nil }
@@ -152,7 +182,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             backButton.frame(maxWidth: .infinity, minHeight: 50)
             tools
         }
-        .frame(width: 62)
+        .frame(width: Self.toolRailWidth)
         .frame(maxHeight: .infinity)
         .background {
             Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top)
@@ -164,14 +194,28 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             artboard: artboard, selection: highlighted,
             scope: groupScope, selectingMultiple: selectingMultiple,
             editingGradient: editingGradient,
-            gradientInteraction: { interaction(.gradientHandle, $0) }, previewGradient: preview,
+            gradientInteraction: { interaction(.gradientHandle, $0) },
+            maskInteraction: { interaction(.rasterMaskHandle, $0) }, previewInspector: preview,
             images: images, zoom: zoom, canEdit: !busy,
             select: tapObject, selectArea: selectMarquee,
             pathMode: pathMode, drawingStroke: pathMode == .brush ? brushStroke : pencilStyle,
             eraserDiameter: eraserDiameter, showStrokeWidthPreview: adjustingStrokeWidth, penNodes: penDraft.nodes,
             appendPenNode: { penDraft.append($0) }, closePen: { finishPen(closed: true) },
             selectedNodeIndex: selectedNodeIndex, pickNode: { selectedNodeIndex = $0 },
-            commitGesture: commitGesture, cropLayerID: activeCropLayer
+            commitGesture: commitGesture, cropLayerID: activeCropLayer,
+            rasterSelectionLayerID: activeRasterSelectionLayer,
+            rasterSelectionTool: activeRasterSelectionLayer == nil ? nil : rasterSelectionTool,
+            rasterSelection: rasterSelection, magneticLasso: magneticLasso, rasterSelectionMode: rasterSelectionMode,
+            selectionReset: selectionReset,
+            wandPending: { layerID, pending in
+                if activeRasterSelectionLayer == layerID { wandPending = pending }
+            },
+            showRasterSelection: { layerID, tool, region in
+                if activeRasterSelectionLayer == layerID, rasterSelectionTool == tool {
+                    rasterSelection = region
+                    if region == nil, rasterSelectionMode == .subtract { rasterSelectionMode = .replace }
+                }
+            }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
@@ -186,17 +230,22 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 }
                 else if pathMode == .nodes { nodeCommands }
                 else if activeCropLayer != nil { cropCommands }
+                else if activeRasterSelectionLayer != nil { rasterSelectionCommands }
                 else if pathMode == .select { selectionMenu }
             }
             .padding(.horizontal, 8)
+            .padding(.trailing, Self.toolRailWidth)
             .padding(.bottom, 18)
         }
     }
 
     private var tools: some View {
         ScrollView {
-            VStack(spacing: 6) {
-                toolButton("Select", caption: "Select", symbol: "cursorarrow", active: pathMode == .select && !selectingMultiple) {
+            VStack(spacing: 4) {
+                toolButton("Select", caption: "Select", symbol: "cursorarrow",
+                           active: pathMode == .select && !selectingMultiple
+                               && activeRasterSelectionLayer == nil) {
+                    cancelRasterSelection()
                     if selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
                 }
@@ -204,6 +253,8 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                     if !selectingMultiple { toggleMultipleSelection() }
                     setPathMode(.select)
                 }
+                rasterToolButton(.lasso, caption: "Lasso", symbol: "lasso")
+                rasterToolButton(.wand, caption: "Wand", symbol: "wand.and.stars")
                 Divider().padding(.horizontal, 9).padding(.vertical, 2)
                 toolButton("Pen", caption: "Pen", active: pathMode == .pen, icon: {
                     PenNibIcon()
@@ -427,6 +478,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             .padding(.horizontal, 8)
             .frame(width: panelWidth)
         }
+        .padding(.trailing, 16)
         .padding(.leading, 12)
         .frame(minHeight: 49)
         .tint(.white)
@@ -570,6 +622,110 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             commandButton("Done", symbol: "checkmark") { cropLayerID = nil }
                 .disabled(busy)
         }
+    }
+
+    private func rasterToolButton(_ tool: RasterSelectionTool, caption: String, symbol: String) -> some View {
+        let active = activeRasterSelectionLayer != nil && rasterSelectionTool == tool
+        return toolButton(tool.rawValue, caption: caption, symbol: symbol, active: active) {
+            if active {
+                cancelRasterSelection()
+            } else if let selected {
+                if rasterSelectionLayerID != selected.id { cancelRasterSelection() }
+                cropLayerID = nil
+                setPathMode(.select)
+                wandPending = false
+                rasterSelectionMode = rasterSelection == nil ? .replace : .add
+                rasterSelectionTool = tool
+                rasterSelectionLayerID = selected.id
+            }
+        }
+        .disabled(busy || selectingMultiple || selected?.raster == nil || !canEditSelectedRaster)
+    }
+
+    private var canEditSelectedRaster: Bool {
+        guard let id = selected?.id, let row = hierarchy.rows().first(where: { $0.id == id }) else { return false }
+        return !row.hidden && !row.locked
+    }
+
+    private var rasterSelectionCommands: some View {
+        floatingCommands {
+            if rasterSelectionTool == .lasso {
+                Button { magneticLasso.toggle() } label: {
+                    commandIcon(EditorSymbols.magneticLasso)
+                        .background(magneticLasso ? Color.primary.opacity(0.20) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Magnetic Lasso")
+                .accessibilityAddTraits(magneticLasso ? .isSelected : [])
+                .help("Magnetic Lasso")
+            }
+            selectionModeButton(.add, title: "Add to Selection", symbol: "plus")
+            selectionModeButton(.subtract, title: "Subtract from Selection", symbol: "minus")
+                .disabled(rasterSelection == nil)
+            Divider().frame(height: 20).accessibilityHidden(true)
+            selectionAction("Keep", accessibilityTitle: "Keep Selection") { applyRasterSelection(inverted: false) }
+                .disabled(rasterSelection == nil || wandPending)
+            selectionAction("Hide", accessibilityTitle: "Hide Selection") { applyRasterSelection(inverted: true) }
+                .disabled(rasterSelection == nil || wandPending)
+            selectionAction("Deselect", accessibilityTitle: "Deselect", action: deselectRasterRegion)
+                .disabled(rasterSelection == nil && !wandPending)
+        }
+    }
+
+    private func selectionModeButton(_ mode: RasterSelectionMode, title: String, symbol: String) -> some View {
+        let active = rasterSelectionMode == mode
+        return Button { rasterSelectionMode = active ? .replace : mode } label: {
+            commandIcon(symbol)
+                .background(active ? Color.primary.opacity(0.20) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(title)
+    }
+
+    private func selectionAction(_ title: String, accessibilityTitle: String,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 8)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(accessibilityTitle)
+    }
+
+    private func applyRasterSelection(inverted: Bool) {
+        guard var object = selected, activeRasterSelectionLayer == object.id, let rasterSelection else { return }
+        let mask: RasterLayerMask
+        switch rasterSelection {
+        case .lasso(let lasso):
+            var result = RasterLayerMask(shape: .lasso, inverted: inverted)
+            result.lasso = lasso
+            mask = result
+        case .wand(let region):
+            var result = RasterLayerMask(shape: .wand, inverted: inverted)
+            result.wand = region
+            mask = result
+        }
+        object.raster?.layerMask = mask
+        deselectRasterRegion()
+        edit(.replace(object))
+    }
+
+    private func cancelRasterSelection() {
+        rasterSelectionLayerID = nil
+        rasterSelectionTool = nil
+        deselectRasterRegion()
+    }
+
+    private func deselectRasterRegion() {
+        rasterSelection = nil
+        rasterSelectionMode = .replace
+        wandPending = false
+        selectionReset = UUID()
     }
 
     @ViewBuilder
@@ -804,6 +960,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 Button("Crop", systemImage: "crop") {
                     if activeCropLayer != nil { cropLayerID = nil }
                     else {
+                        cancelRasterSelection()
                         setPathMode(.select)
                         cropLayerID = selected.id
                     }
@@ -814,8 +971,17 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 ImageAdjustmentsInspector(
                     object: selected,
                     interaction: { interaction(.imageAdjustment($0), $1) },
+                    curveInteraction: { interaction(.imageCurve, $0) },
                     preview: preview
                 )
+                .id(selected.id)
+                .disabled(busy || editingLocked)
+                RasterMaskInspector(mask: selected.raster?.layerMask) { mask in
+                    cancelRasterSelection()
+                    var updated = selected
+                    updated.raster?.layerMask = mask
+                    preview(updated)
+                }
                 .id(selected.id)
                 .disabled(busy || editingLocked)
             }
@@ -839,15 +1005,15 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         VStack(alignment: .leading, spacing: 7) {
             InspectorHeading(title: "Transform", symbol: "arrow.up.left.and.arrow.down.right", main: true)
             InspectorHeading(title: "Align", symbol: EditorSymbols.alignment(.left))
-            InspectorIconGrid {
+            InspectorButtonRow {
                 alignmentButton(.left, ids: ids)
                 alignmentButton(.centerX, ids: ids)
                 alignmentButton(.right, ids: ids)
                 if ids.count >= 3 && alignmentReference != .key {
                     alignmentButton(.distributeX, ids: ids)
-                } else {
-                    Color.clear.frame(height: 44).accessibilityHidden(true)
                 }
+            }
+            InspectorButtonRow {
                 alignmentButton(.top, ids: ids)
                 alignmentButton(.centerY, ids: ids)
                 alignmentButton(.bottom, ids: ids)
@@ -881,7 +1047,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private func flipCommands(disabled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             InspectorHeading(title: "Flip", symbol: EditorSymbols.flipHorizontal)
-            InspectorIconGrid {
+            InspectorButtonRow {
                 InspectorIconButton(title: "Flip Horizontally", symbol: EditorSymbols.flipHorizontal) {
                     edit(.flip(horizontal: true))
                 }

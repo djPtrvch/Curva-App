@@ -26,6 +26,10 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var error: String?
     @State private var busy = false
+    @State private var inspectorSave: Task<Bool, Never>?
+    @State private var failedAutosaveID: UUID?
+
+    private var editorBusy: Bool { busy && inspectorSave == nil }
 
     private let store = ProjectStore.live
 
@@ -61,7 +65,7 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if busy {
+                if editorBusy {
                     ProgressView()
                         .padding()
                         .accessibilityLabel("Accessing projects")
@@ -75,7 +79,7 @@ struct ContentView: View {
             do {
                 try await Task.sleep(for: .milliseconds(850))
                 guard !Task.isCancelled, autosaveID == token else { return }
-                finishLiveEdit()
+                finishLiveEdit(automatically: true)
             } catch is CancellationError {
                 return
             } catch {
@@ -208,8 +212,11 @@ struct ContentView: View {
         let artboard = liveEdit?.previewing(board) ?? board
         return EditorWorkspace(
             artboard: artboard, selection: selection, images: previews, zoom: zoom,
-            busy: busy,
-            backButton: projectBackButton, header: editorHeader(for: session),
+            busy: editorBusy,
+            backButton: projectBackButton,
+            header: { singleRow, railWidth in
+                editorHeader(for: session, singleRow: singleRow, railWidth: railWidth)
+            },
             select: { selection = $0 },
             edit: { action in finishLiveEdit { editCanvas(action) } },
             preview: previewLayer,
@@ -223,35 +230,42 @@ struct ContentView: View {
         }
     }
 
-    private func editorHeader(for session: EditingSession) -> some View {
+    private func editorHeader(for session: EditingSession, singleRow: Bool, railWidth: CGFloat) -> some View {
         let name = session.project.document.name
-        let titleWidth: CGFloat = 140
         return VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    editorTitle(name).frame(width: titleWidth, alignment: .leading)
-                    Spacer(minLength: 0)
-                    editorToolbar(for: session).fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    Color.clear.frame(width: titleWidth, height: 1).accessibilityHidden(true)
-                }
-
-                VStack(spacing: 4) {
-                    editorTitle(name).frame(maxWidth: .infinity, alignment: .leading)
-                    ViewThatFits(in: .horizontal) {
-                        editorToolbar(for: session).fixedSize(horizontal: true, vertical: false)
-                        ScrollView(.horizontal) {
-                            editorToolbar(for: session).fixedSize(horizontal: true, vertical: false)
+            Group {
+                if singleRow {
+                    editorToolbar(for: session)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: .infinity)
+                        .padding(.trailing, railWidth)
+                        .overlay(alignment: .leading) {
+                            editorTitle(name)
+                                .frame(width: 140, alignment: .leading)
+                                .padding(.leading, 14)
                         }
-                        .scrollIndicators(.hidden)
+                } else {
+                    VStack(spacing: 4) {
+                        editorTitle(name)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 14)
+                        ViewThatFits(in: .horizontal) {
+                            editorToolbar(for: session)
+                                .fixedSize(horizontal: true, vertical: false)
+                            ScrollView(.horizontal) {
+                                editorToolbar(for: session).fixedSize(horizontal: true, vertical: false)
+                            }
+                            .scrollIndicators(.hidden)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.trailing, railWidth)
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 10)
             .padding(.vertical, 4)
-            .background(.bar)
+            .background {
+                Rectangle().fill(.bar).ignoresSafeArea(edges: .top)
+            }
 
             if session.project.recovered {
                 Label("Curva recovered the previous saved revision.", systemImage: "exclamationmark.triangle")
@@ -290,7 +304,7 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(busy)
+            .disabled(editorBusy)
         }
     }
 
@@ -305,7 +319,7 @@ struct ContentView: View {
                 Label("Undo", systemImage: "arrow.uturn.backward")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
-            .disabled(busy || (pathMode == .pen ? penDraft.nodes.isEmpty :
+            .disabled(editorBusy || (pathMode == .pen ? penDraft.nodes.isEmpty :
                                liveEdit == nil && session.undoDocuments.isEmpty))
 
             Button {
@@ -315,7 +329,7 @@ struct ContentView: View {
                 Label("Redo", systemImage: "arrow.uturn.forward")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
-            .disabled(busy || (pathMode == .pen ? penDraft.redoNodes.isEmpty :
+            .disabled(editorBusy || (pathMode == .pen ? penDraft.redoNodes.isEmpty :
                                liveEdit != nil || session.redoDocuments.isEmpty))
 
             Button {
@@ -325,7 +339,7 @@ struct ContentView: View {
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
             .popover(isPresented: $showingCanvasAids) {
-                CanvasAidPanel(artboard: board, busy: busy) { aids in
+                CanvasAidPanel(artboard: board, busy: editorBusy) { aids in
                     finishLiveEdit { editCanvas(.canvasAids(aids)) }
                 }
                 .frame(minWidth: 300, idealWidth: 330, minHeight: 390, idealHeight: 475)
@@ -353,7 +367,7 @@ struct ContentView: View {
                 Label("Export", systemImage: "square.and.arrow.up")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
-            .disabled(busy)
+            .disabled(editorBusy)
 
             Menu {
                 Button("Import from Photos", systemImage: "photo") { finishLiveEdit { importingPhotos = true } }
@@ -362,7 +376,7 @@ struct ContentView: View {
                 Label("Import", systemImage: EditorSymbols.importImage)
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
-            .disabled(busy)
+            .disabled(editorBusy)
 
             Button {
                 finishLiveEdit { showingSettings = true }
@@ -370,7 +384,7 @@ struct ContentView: View {
                 Label("Settings", systemImage: "gearshape")
                     .labelStyle(.iconOnly).frame(width: buttonWidth, height: 42)
             }
-            .disabled(busy)
+            .disabled(editorBusy)
         }
         .font(.system(size: EditorSymbols.toolbarIconSize))
         .buttonStyle(.plain)
@@ -420,7 +434,7 @@ struct ContentView: View {
             Image(systemName: EditorSymbols.artboards)
         }
         .accessibilityLabel("Artboards")
-        .disabled(busy)
+        .disabled(editorBusy)
     }
 
     private func saveArtboard(_ artboard: Artboard) {
@@ -535,8 +549,9 @@ struct ContentView: View {
     }
 
     private var autosaveID: UUID? {
-        guard inspectorInteractions.isEmpty else { return nil }
-        return liveEdit?.updateID
+        guard !busy, inspectorInteractions.isEmpty, let token = liveEdit?.updateID,
+              failedAutosaveID != token else { return nil }
+        return token
     }
 
     private func updateInspectorInteraction(_ interaction: InspectorInteraction, active: Bool) {
@@ -548,7 +563,7 @@ struct ContentView: View {
     }
 
     private func previewLayer(_ object: CanvasObject) {
-        guard !busy, let project = session?.project, object.isValid else { return }
+        guard !editorBusy, let project = session?.project, object.isValid else { return }
         let board = currentArtboard(in: project.document)
         let hierarchy = LayerHierarchy(board.objects)
         guard let original = hierarchy.byID[object.id], !hierarchy.isLocked(object.id) else { return }
@@ -567,14 +582,23 @@ struct ContentView: View {
             updated = TextRenderer.expandedFrame(for: updated, from: originalSize) ?? updated
         }
         guard updated != displayed else { return }
-        liveEdit = updated == original ? nil : LiveLayerEdit(artboardID: board.id, object: updated)
+        if updated == original, inspectorSave == nil {
+            liveEdit = nil
+        } else {
+            liveEdit = LiveLayerEdit(artboardID: board.id, object: updated)
+        }
     }
 
-    private func finishLiveEdit(then action: @escaping () -> Void = {}) {
-        finishLiveEdit(onFailure: nil, then: action)
-    }
-
-    private func finishLiveEdit(onFailure: (() -> Void)?, then action: @escaping () -> Void) {
+    private func finishLiveEdit(
+        onFailure: (() -> Void)? = nil, automatically: Bool = false, then action: @escaping () -> Void = {}
+    ) {
+        if let inspectorSave {
+            Task {
+                if await inspectorSave.value { finishLiveEdit(onFailure: onFailure, then: action) }
+                else { onFailure?() }
+            }
+            return
+        }
         guard !busy else {
             onFailure?()
             return
@@ -588,7 +612,8 @@ struct ContentView: View {
             action()
             return
         }
-        apply(.change(document, selection), clearing: liveEdit.updateID, onFailure: onFailure, then: action)
+        apply(.change(document, selection), clearing: liveEdit.updateID, automatically: automatically,
+              onFailure: onFailure, then: action)
     }
 
     private func commitCanvasGesture(_ edit: CanvasGestureEdit, completion: @escaping (Bool) -> Void) {
@@ -800,14 +825,24 @@ struct ContentView: View {
 
     private func apply(
         _ edit: DocumentEdit, focus boardID: UUID? = nil, clearing previewID: UUID? = nil,
-        onFailure: (() -> Void)? = nil, then action: (() -> Void)? = nil
+        automatically: Bool = false, onFailure: (() -> Void)? = nil, then action: (() -> Void)? = nil
     ) {
+        if let inspectorSave {
+            Task {
+                if await inspectorSave.value {
+                    apply(edit, focus: boardID, clearing: previewID, onFailure: onFailure, then: action)
+                } else {
+                    onFailure?()
+                }
+            }
+            return
+        }
         guard !busy, let current = session, let target = current.target(for: edit), target != current.project.document else {
             onFailure?()
             return
         }
         busy = true
-        Task {
+        let write = Task { @MainActor in
             do {
                 let saved = try await store.save(target, over: current.project)
                 var updated = current
@@ -816,26 +851,34 @@ struct ContentView: View {
                 if let previewID, liveEdit?.updateID == previewID {
                     liveEdit = nil
                 }
-                if case .change(_, let nextSelection) = edit {
-                    selection = nextSelection
+                if !automatically {
+                    if case .change(_, let nextSelection) = edit {
+                        selection = nextSelection
+                    }
+                    let board = saved.document.artboards[saved.document.artboardIndex(for: boardID ?? activeArtboard)]
+                    if board.id != currentArtboard(in: current.project.document).id {
+                        pathMode = .select
+                        penDraft = PenDraft()
+                    }
+                    activeArtboard = board.id
+                    if let selection, !board.objects.contains(where: { $0.id == selection }) {
+                        self.selection = nil
+                    }
                 }
-                let board = saved.document.artboards[saved.document.artboardIndex(for: boardID ?? activeArtboard)]
-                if board.id != currentArtboard(in: current.project.document).id {
-                    pathMode = .select
-                    penDraft = PenDraft()
-                }
-                activeArtboard = board.id
-                if let selection, !board.objects.contains(where: { $0.id == selection }) {
-                    self.selection = nil
-                }
+                inspectorSave = nil
                 busy = false
                 action?()
+                return true
             } catch {
+                if automatically { failedAutosaveID = previewID }
+                inspectorSave = nil
                 busy = false
                 self.error = error.localizedDescription
                 onFailure?()
+                return false
             }
         }
+        if automatically { inspectorSave = write }
     }
 }
 

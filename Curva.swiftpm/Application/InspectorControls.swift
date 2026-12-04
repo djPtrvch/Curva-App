@@ -27,7 +27,7 @@ struct InspectorButtonStyle: ButtonStyle {
         return configuration.label
             .foregroundStyle(.primary)
             .padding(.horizontal, 8)
-            .frame(minHeight: 44)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
             .background(Color.primary.opacity(selected || configuration.isPressed ? 0.20 : 0.09), in: shape)
             .overlay {
                 shape.strokeBorder(Color.primary.opacity(selected ? 0.56 : 0.18))
@@ -67,7 +67,7 @@ struct InspectorDisclosureStyle: DisclosureGroupStyle {
     }
 }
 
-struct InspectorIconGrid<Content: View>: View {
+struct InspectorButtonRow<Content: View>: View {
     private let content: () -> Content
 
     init(@ViewBuilder content: @escaping () -> Content) {
@@ -75,8 +75,8 @@ struct InspectorIconGrid<Content: View>: View {
     }
 
     var body: some View {
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: 4)
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 6, content: content)
+        HStack(spacing: 8, content: content)
+            .frame(maxWidth: .infinity)
     }
 }
 

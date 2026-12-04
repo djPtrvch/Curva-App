@@ -11,7 +11,12 @@ enum RasterChecks {
         let roundTrip = await checkRoundTrip(in: root)
         let adjustments = await checkAdjustments(in: root)
         let crop = await checkCropEdges()
-        return [orientation, roundTrip, adjustments, crop]
+        let advanced = await checkAdvancedAdjustments(in: root)
+        let mask = await checkRasterMask(in: root)
+        let maskHandles = checkRasterMaskHandles()
+        let lasso = await checkRasterLasso(in: root)
+        let wand = await checkRasterWand(in: root)
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand]
     }
 
     private static func checkOrientation(in root: URL) -> ProbeResult {
@@ -143,6 +148,293 @@ enum RasterChecks {
         } catch {
             return ProbeResult(title, false, error.localizedDescription)
         }
+    }
+
+    private static func checkAdvancedAdjustments(in root: URL) async -> ProbeResult {
+        let title = "Advanced image adjustments"
+        let store = ProjectStore(root: root.appendingPathComponent("Advanced Adjustments"))
+        do {
+            let project = try await store.create(name: "Advanced Adjustment Test", size: ProjectSize(width: 48, height: 32))
+            let prepared = try await Task.detached { try RasterIO.prepare(fixture(format: .png)) }.value
+            let imported = try await store.importRaster(prepared, into: project)
+            let baseline = imported.document.artboards[0]
+            var controls = ImageAdjustments()
+            controls[.curveGreen25] = 60
+            controls.setCurve([
+                .init(x: 0, y: 0), .init(x: 0.7, y: 0.82), .init(x: 1, y: 1)
+            ], channel: .rgb)
+            let renderedBeforeAnchor = controls.renderingSettings
+            var green = controls.curve(.green)
+            green.insert(.init(x: 0.125, y: 0.125, followsCurve: true), at: 1)
+            var marked = controls
+            marked.setCurve(green, channel: .green)
+            guard marked.renderingSettings == renderedBeforeAnchor else {
+                return ProbeResult(title, false, "Adding an untouched curve point changed the render settings.")
+            }
+
+            controls[.whitePoint] = 80
+            controls[.hslRedHue] = 45
+
+            var changed = imported.document
+            changed.artboards[0].objects[0].raster?.adjustments = controls
+            let saved = try await store.save(changed, over: imported)
+            let reopened = try await store.open(saved.id)
+            let edited = reopened.document.artboards[0]
+            guard edited.objects.first?.raster?.adjustments == controls else {
+                return ProbeResult(title, false, "Saved controls did not reopen.")
+            }
+            let assets = await store.assetFolder(for: reopened.id)
+            let savedControls = controls
+            return try await Task.detached {
+                let original = try adjustmentSamples(baseline, assets: assets, name: "Original")
+                var expected = Set<[UInt8]>()
+                for control in [ImageAdjustments.Control.curveGreen25, .whitePoint, .hslRedHue] {
+                    var board = baseline
+                    var setting = ImageAdjustments()
+                    setting[control] = savedControls[control]
+                    board.objects[0].raster?.adjustments = setting
+                    let sample = try adjustmentSamples(board, assets: assets, name: control.rawValue)
+                    guard sample.color != original.color, sample.alpha == original.alpha else {
+                        return ProbeResult(title, false, "No color change or alpha differed for \(control.rawValue).")
+                    }
+                    expected.insert(sample.color)
+                }
+                let adjusted = try adjustmentSamples(edited, assets: assets, name: "Edited")
+                var bypassed = edited
+                bypassed.objects[0].raster?.adjustments?.bypassed = true
+                let bypass = try adjustmentSamples(bypassed, assets: assets, name: "Bypass")
+                let independent = expected.count == 3
+                let matches = bypass.color == original.color && bypass.alpha == original.alpha
+                let composed = adjusted.color != original.color && adjusted.alpha == original.alpha
+                return ProbeResult(title, independent && composed && matches,
+                                   "Distinct controls: \(independent). Composed: \(composed). Bypass: \(matches).")
+            }.value
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
+        }
+    }
+
+    private static func checkRasterMask(in root: URL) async -> ProbeResult {
+        let title = "Raster mask round-trip"
+        let store = ProjectStore(root: root.appendingPathComponent("Raster Mask"))
+        do {
+            let project = try await store.create(name: "Raster Mask Test", size: ProjectSize(width: 48, height: 32))
+            let prepared = try await Task.detached { try RasterIO.prepare(fixture(format: .png)) }.value
+            let imported = try await store.importRaster(prepared, into: project)
+            let baseline = imported.document.artboards[0]
+            let mask = RasterLayerMask(shape: .vertical, position: 30, feather: 60)
+            var adjusted = imported.document
+            adjusted.artboards[0].objects[0].raster?.layerMask = mask
+            let saved = try await store.save(adjusted, over: imported)
+            let reopened = try await store.open(saved.id)
+            let masked = reopened.document.artboards[0]
+            guard masked.objects.first?.raster?.layerMask == mask else {
+                return ProbeResult(title, false, "Saved mask did not reopen.")
+            }
+
+            var layerInverted = masked
+            layerInverted.objects[0].raster?.layerMask?.inverted = true
+            let inverted = layerInverted
+            var layerBypassed = masked
+            layerBypassed.objects[0].raster?.layerMask?.bypassed = true
+            let bypassed = layerBypassed
+            let assets = await store.assetFolder(for: reopened.id)
+            return try await Task.detached {
+                let original = try adjustmentSamples(baseline, assets: assets, name: "Original")
+                let soft = try adjustmentSamples(masked, assets: assets, name: "Soft Mask")
+                let inverse = try adjustmentSamples(inverted, assets: assets, name: "Inverted Mask")
+                let disabled = try adjustmentSamples(bypassed, assets: assets, name: "Bypassed Mask")
+                let combinedAlpha = Int(soft.color[3]) + Int(inverse.color[3])
+                let coverage = original.color[3] == 255 && soft.color[3] > 0 && soft.color[3] < 255
+                    && abs(combinedAlpha - 255) <= 3
+                let transparency = soft.alpha == 0 && inverse.alpha == 0
+                let matches = disabled.color == original.color && disabled.alpha == original.alpha
+                let source = try Data(contentsOf: assets.appendingPathComponent(prepared.reference.filename))
+                let unchanged = source == prepared.original
+                let pass = coverage && transparency && matches && unchanged
+                return ProbeResult(title, pass,
+                                   "Soft and inverse: \(coverage). Transparency: \(transparency). Bypass: \(matches). Original: \(unchanged).")
+            }.value
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
+        }
+    }
+
+    private static func checkRasterMaskHandles() -> ProbeResult {
+        let title = "Raster mask handles"
+        var object = CanvasObject(kind: .image, x: 120, y: 80, width: 100, height: 80)
+        object.rotation = 37
+        object.flippedHorizontally = true
+        var raster = RasterReference(id: UUID(), format: .png, width: 200, height: 80,
+                                     sha256: String(repeating: "0", count: 64))
+        raster.crop.left = 0.5
+        let mask = RasterLayerMask(shape: .horizontal)
+        raster.layerMask = mask
+        object.raster = raster
+        let viewport = CanvasViewport(scale: 2, origin: CGPoint(x: 19, y: 43))
+        let transform = object.documentTransform
+        func delta(from start: CGPoint, to end: CGPoint) -> CGPoint {
+            let from = viewport.viewPoint(at: start.applying(transform))
+            let to = viewport.viewPoint(at: end.applying(transform))
+            return CGPoint(x: to.x - from.x, y: to.y - from.y)
+        }
+
+        let handles = RasterMaskHandles(object: object, mask: mask, viewport: viewport)
+        let localCenter = CGPoint(x: -50, y: 0)
+        let moved = handles.editing(.center, by: delta(from: localCenter, to: .zero))
+        let position = moved.raster?.layerMask?.position ?? -1
+        let followsSource = abs(position - 75) < 0.0001
+
+        let geometry = RasterMaskGeometry(mask: mask)
+        let direction = geometry.movingEnd(to: CGPoint(x: 0.5, y: 0.71))
+        let turns = abs((direction.angle ?? 0) - 90) < 0.0001
+            && abs(direction.feather - 50) < 0.0001
+
+        let radialMask = RasterLayerMask(shape: .radial)
+        let radialGeometry = RasterMaskGeometry(mask: radialMask)
+        let center = radialGeometry.movingCenter(to: CGPoint(x: 0.35, y: 0.65))
+        let placed = center.centerX == 0.35 && center.centerY == 0.65 && center.position == radialMask.position
+        let reversedTip = CGPoint(x: 2 * radialGeometry.center.x - radialGeometry.end.x,
+                                  y: radialGeometry.end.y)
+        let reversed = radialGeometry.movingEnd(to: reversedTip)
+        let softenedTip = CGPoint(x: radialGeometry.end.x,
+                                  y: radialGeometry.end.y - radialGeometry.extent / 4)
+        let softened = radialGeometry.movingEnd(to: softenedTip)
+        let radialControls = reversed.inverted && abs(reversed.position - radialMask.position) < 0.0001
+            && abs(softened.feather - 60) < 0.0001 && !softened.inverted
+
+        let legacy = RasterLayerMask(shape: .vertical, position: 30, inverted: true)
+        let editable = legacy.editable
+        let migration = editable.shape == .linear && editable.angle == -90
+            && !editable.inverted && editable.position == 70
+        let intoCircle = RadialAspect.editing(0.5, by: CGPoint(x: 0.1, y: 0), relativeTo: 100, circle: 0.5)
+        let wider = RadialAspect.editing(1, by: CGPoint(x: 40, y: 0), relativeTo: 100)
+        let taller = RadialAspect.editing(1, by: CGPoint(x: 0, y: 40), relativeTo: 100)
+        let aspect = intoCircle == 0.5 && wider > 1 && taller < 1
+        let pass = followsSource && turns && placed && radialControls && migration && aspect
+        return ProbeResult(title, pass,
+                           "Source coordinates: \(followsSource). Angle and feather: \(turns). Radial controls: \(placed && radialControls). Legacy direction: \(migration). Aspect: \(aspect).")
+    }
+
+    private static func checkRasterLasso(in root: URL) async -> ProbeResult {
+        let title = "Raster lasso round-trip"
+        let store = ProjectStore(root: root.appendingPathComponent("Raster Lasso"))
+        do {
+            let project = try await store.create(name: "Raster Lasso Test", size: ProjectSize(width: 48, height: 32))
+            let fixture = try await Task.detached { try RasterIO.prepare(Self.fixture(format: .png)) }.value
+            let imported = try await store.importRaster(fixture, into: project)
+            let points = [
+                PathPoint(CGPoint(x: 0.05, y: 0.2)), PathPoint(CGPoint(x: 0.4, y: 0.2)),
+                PathPoint(CGPoint(x: 0.4, y: 0.8)), PathPoint(CGPoint(x: 0.05, y: 0.8))
+            ]
+            var mask = RasterLayerMask(shape: .lasso)
+            mask.lasso = RasterLasso(points: points)
+            var adjusted = imported.document
+            adjusted.artboards[0].objects[0].raster?.layerMask = mask
+            let saved = try await store.save(adjusted, over: imported)
+            let reopened = try await store.open(saved.id)
+            let kept = reopened.document.artboards[0]
+            guard kept.objects.first?.raster?.layerMask == mask else {
+                return ProbeResult(title, false, "Saved lasso mask did not reopen.")
+            }
+            var inverted = kept
+            inverted.objects[0].raster?.layerMask?.inverted = true
+            let hidden = inverted
+            let assets = await store.assetFolder(for: reopened.id)
+            return try await Task.detached {
+                let inside = try adjustmentSamples(kept, assets: assets, name: "Keep")
+                let outside = try adjustmentSamples(hidden, assets: assets, name: "Hide")
+                let source = try Data(contentsOf: assets.appendingPathComponent(fixture.reference.filename))
+                let unchanged = source == fixture.original
+                let complementary = inside.color[3] == 255 && outside.color[3] == 0
+                    && inside.alpha == 0 && outside.alpha == 0
+                return ProbeResult(title, complementary && unchanged,
+                                   "Keep and hide: \(complementary). Original: \(unchanged).")
+            }.value
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
+        }
+    }
+
+    private static func checkRasterWand(in root: URL) async -> ProbeResult {
+        let title = "Magic Wand and magnetic edges"
+        let store = ProjectStore(root: root.appendingPathComponent("Magic Wand"))
+        do {
+            let project = try await store.create(name: "Wand Test", size: ProjectSize(width: 48, height: 32))
+            let fixture = try await Task.detached { try RasterIO.prepare(Self.fixture(format: .png)) }.value
+            let imported = try await store.importRaster(fixture, into: project)
+            let assets = await store.assetFolder(for: imported.id)
+            let image = try RasterIO.image(at: assets.appendingPathComponent(fixture.reference.filename),
+                                          reference: fixture.reference, preview: true)
+            guard let pixels = RasterSelectionPixels(image: image),
+                  let region = pixels.flood(from: PathPoint(CGPoint(x: 0.25, y: 0.5)),
+                                            tolerance: 32, crop: RasterCrop()) else {
+                return ProbeResult(title, false, "Could not select the red region.")
+            }
+            var mask = RasterLayerMask(shape: .wand)
+            mask.wand = region
+            var adjusted = imported.document
+            adjusted.artboards[0].objects[0].raster?.layerMask = mask
+            let saved = try await store.save(adjusted, over: imported)
+            let reopened = try await store.open(saved.id)
+            let kept = reopened.document.artboards[0]
+            guard kept.objects.first?.raster?.layerMask == mask else {
+                return ProbeResult(title, false, "The wand mask did not reopen.")
+            }
+            var inverted = kept
+            inverted.objects[0].raster?.layerMask?.inverted = true
+            let hidden = inverted
+            return try await Task.detached {
+                let inside = try adjustmentSamples(kept, assets: assets, name: "Keep Wand")
+                let outside = try adjustmentSamples(hidden, assets: assets, name: "Hide Wand")
+                let exports = inside.color[3] == 255 && outside.color[3] == 0
+                    && inside.alpha == 0 && outside.alpha == 0
+                let pixels = checkSelectionPixels()
+                return ProbeResult(title, exports && pixels, "PNG mask: \(exports). Connected regions, add/subtract, outline and edge snap: \(pixels).")
+            }.value
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
+        }
+    }
+
+    private static func checkSelectionPixels() -> Bool {
+        guard let context = bitmap(width: 30, height: 12) else { return false }
+        let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+        let black = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        context.setFillColor(white)
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 12))
+        context.setFillColor(black)
+        context.fill(CGRect(x: 10, y: 0, width: 10, height: 12))
+        guard let image = context.makeImage(), let pixels = RasterSelectionPixels(image: image),
+              let region = pixels.flood(from: PathPoint(CGPoint(x: 0.1, y: 0.5)),
+                                        tolerance: 32, crop: RasterCrop()) else { return false }
+        let rowStart = 6 * region.width
+        let connected = region.contains(pixel: rowStart + 8)
+            && !region.contains(pixel: rowStart + 12) && !region.contains(pixel: rowStart + 25)
+        let rightSeed = PathPoint(CGPoint(x: 0.9, y: 0.5))
+        guard let right = pixels.flood(from: rightSeed, tolerance: 32, crop: RasterCrop()),
+              let both = region.combining(right, mode: .add),
+              let remaining = both.combining(region, mode: .subtract) else { return false }
+        let combined = both.contains(pixel: rowStart + 8) && both.contains(pixel: rowStart + 25)
+            && !both.contains(pixel: rowStart + 12)
+        let removed = remaining.bits == right.bits && remaining.combining(right, mode: .subtract) == nil
+        let lasso = RasterLasso(points: [
+            PathPoint(CGPoint(x: 0.72, y: 0.15)), PathPoint(CGPoint(x: 0.98, y: 0.15)),
+            PathPoint(CGPoint(x: 0.98, y: 0.45)), PathPoint(CGPoint(x: 0.72, y: 0.45))
+        ])
+        guard let rasterized = RasterWandRegion.rasterizing(lasso, width: 30, height: 12),
+              let union = RasterSelectionRegion.applying(rasterized, to: .wand(region), mode: .add),
+              let cleared = RasterSelectionRegion.applying(rasterized, to: union, mode: .subtract),
+              case .wand(let afterLasso) = cleared,
+              case .wand(let united) = union else { return false }
+        let mixed = united.contains(pixel: 3 * region.width + 25)
+            && !united.contains(pixel: 9 * region.width + 25) && afterLasso.bits == region.bits
+        let outline = both.boundary()
+        let boundary = !outline.isEmpty && outline.boundingBoxOfPath.width == 1
+        let point = PathPoint(CGPoint(x: 0.26, y: 0.5))
+        let snapped = pixels.snap(point, radiusX: 0.17, radiusY: 0.2)
+        let edge = snapped.x > point.x && abs(snapped.x - (1.0 / 3.0)) < 0.068
+        return connected && edge && combined && removed && boundary && mixed
     }
 
     private static func adjustmentSamples(

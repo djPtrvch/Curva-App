@@ -104,7 +104,7 @@ struct TextInspector: View {
     private var alignmentControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             InspectorHeading(title: "Text Alignment", symbol: EditorSymbols.textAlignment(.left))
-            InspectorIconGrid {
+            InspectorButtonRow {
                 ForEach(TextParagraphAlignment.allCases) { alignment in
                     InspectorIconButton(title: alignment.rawValue, symbol: EditorSymbols.textAlignment(alignment),
                                         selected: draft.alignment == alignment) {

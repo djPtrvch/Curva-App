@@ -1,6 +1,7 @@
 import CoreGraphics
 
 enum EditorSymbols {
+    static let magneticLasso = "scope"
     static let toolbarIconSize: CGFloat = 22
     static let hide = "eye.slash"
     static let show = "eye"

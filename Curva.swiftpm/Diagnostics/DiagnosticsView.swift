@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 09 · Build 71",
+            "Curva · Stage 10 · Build 90",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -154,7 +154,7 @@ struct DiagnosticsView: View {
         names.append(contentsOf: [
             EditorSymbols.hide, EditorSymbols.show, EditorSymbols.lock, EditorSymbols.unlock,
             EditorSymbols.sendBackward, EditorSymbols.bringForward, EditorSymbols.delete,
-            EditorSymbols.flipHorizontal, EditorSymbols.flipVertical
+            EditorSymbols.flipHorizontal, EditorSymbols.flipVertical, EditorSymbols.magneticLasso
         ])
         names.append(contentsOf: TextParagraphAlignment.allCases.map { EditorSymbols.textAlignment($0) })
         let missing = names.filter { UIImage(systemName: $0) == nil }

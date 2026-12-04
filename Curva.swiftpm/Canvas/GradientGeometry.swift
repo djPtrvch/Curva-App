@@ -28,7 +28,7 @@ struct GradientGeometry {
         switch handle {
         case .center: return center
         case .direction:
-            return mode == .radial ? offset(angle: 0, by: radius * factor)
+            return mode == .radial ? offset(angle: 0, by: radius * factor * CGFloat(gradient.radialAspect ?? 1))
                 : offset(angle: angle, by: distance * factor)
         }
     }
@@ -51,7 +51,7 @@ struct GradientGeometry {
             let minScale = CGFloat(ShapeGradient.scaleRange.lowerBound)
             let maxScale = CGFloat(ShapeGradient.scaleRange.upperBound)
             if mode == .radial {
-                edited.radiusScale = Double(min(maxScale, max(minScale, dx / radius)))
+                edited.radiusScale = Double(min(maxScale, max(minScale, dx / (radius * CGFloat(original.radialAspect ?? 1)))))
             } else if length > 0.01 {
                 let nextAngle = atan2(dy, dx)
                 edited.angle = Double(nextAngle * 180 / .pi)

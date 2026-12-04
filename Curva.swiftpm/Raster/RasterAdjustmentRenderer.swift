@@ -11,13 +11,16 @@ enum RasterAdjustmentRenderer {
     }()
 
     static func render(_ source: CGImage, reference: RasterReference) throws -> CGImage {
-        guard let settings = reference.adjustments, !settings.bypassed, !settings.isNeutral else {
+        guard let settings = reference.adjustments?.renderingSettings, !settings.bypassed, !settings.isNeutral else {
             return source
         }
 
         let cacheable = max(source.width, source.height) <= 1024
         let controls = ImageAdjustments.Control.allCases.map { String(settings[$0]) }.joined(separator: ",")
-        let key = "\(reference.sha256):\(source.width)x\(source.height):\(controls)" as NSString
+        let curves = ImageAdjustments.CurveChannel.allCases.map { channel in
+            settings.curve(channel).map { point in "\(point.x),\(point.y)" }.joined(separator: ";")
+        }.joined(separator: "|")
+        let key = "\(reference.sha256):\(source.width)x\(source.height):\(controls):\(curves)" as NSString
         if cacheable, let cached = previews.object(forKey: key) { return cached }
 
         var image = CIImage(cgImage: source)
@@ -67,6 +70,8 @@ enum RasterAdjustmentRenderer {
                 .applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": sharpness / 50])
                 .cropped(to: extent)
         }
+
+        image = try AdvancedColorAdjustments.apply(to: image, settings: settings)
 
         guard let output = context.createCGImage(image, from: extent, format: .RGBA8,
                                                  colorSpace: SceneRenderer.colorSpace) else {

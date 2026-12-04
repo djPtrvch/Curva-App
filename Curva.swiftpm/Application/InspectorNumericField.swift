@@ -176,19 +176,13 @@ struct InspectorSliderField: View {
                 }
             }
 
-            Group {
-                if precisionDrag {
-                    PrecisionAdjustmentSlider(title: accessibilityTitle ?? title, value: $value, range: range,
-                                              step: step ?? 0.1, onEditing: slide, reset: resetValue)
-                        .frame(height: 36)
-                } else if let step {
-                    Slider(value: $value, in: range, step: step, onEditingChanged: slide)
-                } else {
-                    Slider(value: $value, in: range, onEditingChanged: slide)
-                }
-            }
+            PrecisionAdjustmentSlider(
+                title: accessibilityTitle ?? title, value: $value, range: range,
+                step: step ?? (precisionDrag ? 0.1 : nil), onEditing: slide,
+                precise: precisionDrag, reset: resetValue
+            )
+            .frame(height: 36)
             .inspectorSliderLayout()
-            .accessibilityLabel(accessibilityTitle ?? title)
         }
         .onChange(of: value, initial: true) { _, updated in
             if !matches(updated) { text = String(updated * scale) }
