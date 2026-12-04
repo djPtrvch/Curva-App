@@ -1,6 +1,6 @@
 # Curva — порядок разработки
 
-Порядок и номера этапов взяты из § 37 исходного `SPECIFICATION.md`. Технические решения из `GRAPHIC_APP_PLAN.md` применяются с этой нумерацией. Этап 08 · Text Engine принят на Build 63. Stage 09 · Raster Engine принят на Build 74. Следующий этап — **10 · Advanced Image Editing**. [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt) · [Handoff](HANDOFF.md) · [Статус проекта](PROJECT_STATUS.md)
+Порядок и номера этапов взяты из § 37 исходного `SPECIFICATION.md`. Технические решения из `GRAPHIC_APP_PLAN.md` применяются с этой нумерацией. Этап 08 · Text Engine принят на Build 63. Stage 09 · Raster Engine принят на Build 74. Stage 10 · Advanced Image Editing принят на Build 93 с 55 PASS. Следующий этап — **11 · Image Intelligence**, начиная с Remove Background. [Отчёт Build 93](TEST_REPORT_STAGE_10_BUILD_93.txt) [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt) · [Handoff](HANDOFF.md) · [Статус проекта](PROJECT_STATUS.md)
 
 0. Technical Research — ограничения, API, зависимости, формат проекта, распространение.
 1. Application Foundation — архитектура, модель, базовый UI.

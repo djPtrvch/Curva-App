@@ -1,0 +1,59 @@
+Curva · Stage 10 · Build 93
+iPadOS 27.2.1
+Compiler ≥ 6.2 · Swift language 5.x
+UIKit taps: 0
+PASS · Core Graphics booleans: Four operations, a hole and a self-intersection matched sample points.
+PASS · Core Image: Inverted white pixel: [0, 0, 0, 255].
+PASS · Image I/O PNG: Two decoded alpha values: [255, 0].
+PASS · Core Text outline: Glyph A has a drawable outline.
+PASS · Core Graphics PDF: 1 page, 120.0 × 80.0 pt.
+PASS · Local atomic write: Read back the test file after replacement.
+PASS · Project recovery: Reopened the latest save, recovered a damaged revision and saved again.
+PASS · Project name conflicts: Conflict kept the original: true. Save As: true. Replace: true.
+PASS · Canvas geometry: Zoom anchor: true. Rotated hit: true. Flipped line hit: true. Two-finger navigation: true.
+PASS · Canvas object selection: Exact fill before nearby stroke: true. Front stroke: true. Fill edge: true. Unfilled interior and oval boundary: true.
+PASS · Selection handles: Anchored resize: true. Corners: true. Rotation: true. Reload: true. Hit targets: true. Linked corners and polygon: true. Polygon handles: true. Equal sides: true. Proportional image: true.
+PASS · Resize snaps to artboard edges: Four corners: true. Proportional corner: true. One reachable edge: true.
+PASS · Vector paths: Cubic and fill: true. Node edit: true. Reopened: true. v13: true.
+PASS · Path editing: Draft history: true. Split: true. Delete: true. Point type: true. Convert: true.
+PASS · Pencil paths: Line and final sample: true. Cubics: true. Simplified: true. Corner: true.
+PASS · Vector brush: Saved stroke and path: true. Thick stroke: true. Square cap: true. Width edit: true.
+PASS · Stroke profiles and markers: Tapered: true. Uniform: true. Ring: true. Arrow: true. Bounds: true. Saved: true. v14: true.
+PASS · Brush profiles and ends: Independent caps: true. Wedge: true. Directional nib: true. Four profiles: true. Marker sizes: true.
+PASS · Vector eraser: Compound hole: true. Locked layer: true. Editable split: true. Ends: true. Reopened: true.
+PASS · Editable boolean geometry: Four operations, grouped transforms, editable holes, save round-trip, edge contact, self-intersection and locked layers.
+PASS · Editable stroke outline: Three placements, dashes, brush profile, single-rim secondary stroke, shared opacity, and reopen.
+PASS · Arrow shaft clearance: Both arrow styles clear the shaft at the head in rendering and Outline Stroke.
+PASS · Vector knife: Closed parts meet at the cut, holes survive, open curves remain editable, and incomplete cuts leave the document intact.
+PASS · Editable path warp: Corner movement, fold rejection, adaptive Bézier subdivision, compound hole, and reopening.
+PASS · Text on path: Save and reopen: true. Forward ink columns: 83. Reversed ink columns: 75.
+PASS · Text in shape: Save and reopen, multiline flow on both sides, and a clear hole.
+PASS · Fit text frame: Left, center, and right alignment kept their anchors on a rotated and flipped layer.
+PASS · Text frame grows with font size: Right anchor: true. Full text fits after growth: true. Decreasing size: true.
+PASS · Convert text to path: The O retained its hole. Curved glyphs retained their positions. Color emoji left the text editable.
+PASS · Stroke placement on letter outlines: Both placements stayed on their assigned side. Thin filled band: true.
+PASS · Warp preview during save: Kept both previews while the original was displayed: true. Adopted the saved frame and contour together: true.
+PASS · Foundation migration: v1 migration, v11 gradient preservation, and justified text round-trip.
+PASS · JPEG EXIF orientation: Stored 32 × 16; decoded 16 × 32.
+PASS · Raster round-trip: PNG crop and alpha: true. JPEG background: true. Sizes: true. Original hash: true.
+PASS · Image adjustments round-trip: Original: [255, 38, 0, 255]. Adjusted: [131, 131, 131, 255]. Bypassed: [255, 38, 0, 255]. Matches original: true. Alpha: 0. Original bytes unchanged: true.
+PASS · Raster crop edges: Edges and corners crop after rotation and reflection.
+PASS · Advanced image adjustments: Distinct controls: true. Composed: true. Bypass: true.
+PASS · Raster mask round-trip: Soft and inverse: true. Transparency: true. Bypass: true. Original: true.
+PASS · Raster mask handles: Source coordinates: true. Angle and feather: true. Radial controls: true. Legacy direction: true. Aspect: true.
+PASS · Raster lasso round-trip: Keep and hide: true. Original: true.
+PASS · Magic Wand and magnetic edges: PNG mask: true. Connected regions, add/subtract, outline and edge snap: true.
+PASS · Raster selection clipboard: Cross-project paste: true. Source bytes: true.
+PASS · Raster selection undo and redo: Image and contour: true. Redo: true. Second undo: true.
+PASS · Cover composition: Custom size and saved layers match. Text: true. Photo: true. Shape: true. Transparency: true.
+PASS · Artboard styles: Import and two artboards reopened. Linear gradient: true. Dashed stroke: true. Multiply at 50%: true.
+PASS · Live inspector: Intermediate previews left the stored revision intact. Empty text, font identity, and spacing reopened and round-tripped through undo and redo snapshots.
+PASS · Numeric inspector changes: Decimal and integer resolution: true. Range limits: true. 400 px drawing and legacy widths: true. Original size: true.
+PASS · Canvas grouping: Multiple selection, nested order, group displacement, inherited lock, ungroup, batch deletion and reopen passed. Export visibility: true.
+PASS · Guides, snap and alignment: Snap tolerance: true. Align and distribute: true. Reopened: true. Clean export: true. Guide handles and ruler position: true. Ruler defaults and opt-out: true. Artboard edges and center: true.
+PASS · 16 blend modes: All sampled pixels matched Core Graphics with partially transparent layers.
+PASS · Angular, stroke and effects: Stroke and selection: true. Angular and handles: true. Mask, shadow and blur: true. HEX and sampler: true. Reload and export: true. v18: true.
+PASS · Gradient color stop editing: Preserved alpha: true. Move stops: true. Reload: true. Minimum two: true. v10: true.
+PASS · Text gradient, stroke and emoji: Gradient ends: true. Stroke: true. Native emoji: true. Saved and converted appearance: true.
+PASS · Editor SF Symbols: Artboards, Pencil, Brush, Eraser, Nodes, Import, Align, Flip, Text Alignment, Polygon, and object command symbols are available.
+PASS · Image adjustment drag sensitivity: At track: 1.0. Near: 0.5. Far: 0.25. Below: 0.25.
