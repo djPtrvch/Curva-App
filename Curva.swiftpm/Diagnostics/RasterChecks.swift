@@ -16,7 +16,8 @@ enum RasterChecks {
         let maskHandles = checkRasterMaskHandles()
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand]
+        let clipboard = await checkRasterSelectionClipboard(in: root)
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard]
     }
 
     private static func checkOrientation(in root: URL) -> ProbeResult {
@@ -397,6 +398,38 @@ enum RasterChecks {
         }
     }
 
+    private static func checkRasterSelectionClipboard(in root: URL) async -> ProbeResult {
+        let title = "Raster selection clipboard"
+        let store = ProjectStore(root: root.appendingPathComponent("Raster Clipboard"))
+        do {
+            let from = try await store.create(name: "Clipboard Source", size: ProjectSize(width: 48, height: 32))
+            let prepared = try await Task.detached { try RasterIO.prepare(fixture(format: .png)) }.value
+            let imported = try await store.importRaster(prepared, into: from)
+            var layer = imported.document.artboards[0].objects[0]
+            let points = [
+                PathPoint(CGPoint(x: 0, y: 0)), PathPoint(CGPoint(x: 0.42, y: 0)),
+                PathPoint(CGPoint(x: 0.42, y: 1)), PathPoint(CGPoint(x: 0, y: 1))
+            ]
+            let region = RasterSelectionRegion.lasso(RasterLasso(points: points))
+            layer.raster?.applySelectionMask(region.mask(inverted: false))
+            let clipboard = try await store.rasterSelectionClipboard(for: layer, in: imported)
+            let destination = try await store.create(name: "Clipboard Destination", size: ProjectSize(width: 48, height: 32))
+            let copy = layer.copy(withID: UUID(), parent: nil, offset: 0)
+            var updated = destination.document
+            updated.artboards[0].objects.append(copy)
+            let saved = try await store.pasteRasterSelection(clipboard, as: copy, into: updated, over: destination)
+            let reopened = try await store.open(saved.id)
+            let assets = await store.assetFolder(for: reopened.id)
+            let board = reopened.document.artboards[0]
+            let sample = try adjustmentSamples(board, assets: assets, name: "Paste")
+            let paste = board.objects == [copy] && sample.color[3] == 255 && sample.alpha == 0
+            return ProbeResult(title, paste && prepared.original == clipboard.original,
+                               "Cross-project paste: \(paste). Source bytes: \(prepared.original == clipboard.original).")
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
+        }
+    }
+
     private static func checkSelectionPixels() -> Bool {
         guard let context = bitmap(width: 30, height: 12) else { return false }
         let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
@@ -409,7 +442,9 @@ enum RasterChecks {
               let region = pixels.flood(from: PathPoint(CGPoint(x: 0.1, y: 0.5)),
                                         tolerance: 32, crop: RasterCrop()) else { return false }
         let rowStart = 6 * region.width
-        let connected = region.contains(pixel: rowStart + 8)
+        let inverse = region.inverted(inside: RasterCrop())
+        let flips = inverse?.contains(pixel: rowStart + 8) == false && inverse?.contains(pixel: rowStart + 12) == true
+        let connected = flips && region.contains(pixel: rowStart + 8)
             && !region.contains(pixel: rowStart + 12) && !region.contains(pixel: rowStart + 25)
         let rightSeed = PathPoint(CGPoint(x: 0.9, y: 0.5))
         guard let right = pixels.flood(from: rightSeed, tolerance: 32, crop: RasterCrop()),

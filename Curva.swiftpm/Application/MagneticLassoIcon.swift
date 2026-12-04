@@ -1,29 +1,26 @@
-import Foundation
 import SwiftUI
-import UIKit
 
-@MainActor
 struct MagneticLassoIcon: View {
-    private static let image: UIImage = {
-        if let symbol = UIImage(systemName: "magnet") ?? UIImage(systemName: "magnet.fill") {
-            return symbol.withRenderingMode(.alwaysTemplate)
-        }
-
-        let glyph = NSAttributedString(string: "\u{1F9F2}", attributes: [
-            .font: UIFont(name: "AppleColorEmoji", size: 20) ?? UIFont.systemFont(ofSize: 20)
-        ])
-        let size = CGSize(width: 23, height: 23)
-        let bounds = glyph.size()
-        let origin = CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            glyph.draw(at: origin)
-        }.withRenderingMode(.alwaysTemplate)
-    }()
-
     var body: some View {
-        Image(uiImage: Self.image)
-            .renderingMode(.template)
-            .font(.system(size: EditorSymbols.toolbarIconSize))
-            .accessibilityHidden(true)
+        Canvas { context, size in
+            let x = size.width
+            let y = size.height
+            var body = Path()
+            body.move(to: CGPoint(x: x * 0.22, y: y * 0.36))
+            body.addLine(to: CGPoint(x: x * 0.22, y: y * 0.58))
+            body.addQuadCurve(to: CGPoint(x: x * 0.50, y: y * 0.86),
+                              control: CGPoint(x: x * 0.22, y: y * 0.86))
+            body.addQuadCurve(to: CGPoint(x: x * 0.78, y: y * 0.58),
+                              control: CGPoint(x: x * 0.78, y: y * 0.86))
+            body.addLine(to: CGPoint(x: x * 0.78, y: y * 0.36))
+            context.stroke(body, with: .foreground, style: StrokeStyle(lineWidth: 3.2, lineCap: .butt))
+            let poles: [CGFloat] = [0.22, 0.78]
+            for pole in poles {
+                let rect = CGRect(x: x * pole - 1.6, y: y * 0.13, width: 3.2, height: y * 0.15)
+                context.fill(Path(roundedRect: rect, cornerRadius: 0.5), with: .foreground)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
     }
 }

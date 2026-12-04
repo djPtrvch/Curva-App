@@ -5,6 +5,8 @@ enum CanvasEdit {
     case add(ShapeKind)
     case addTextFromShape(UUID)
     case replace(CanvasObject)
+    case rasterSelection(RasterSelectionOperation, RasterSelectionSnapshot)
+    case pasteRasterSelection
     case duplicate
     case delete
     case deleteLayers(Set<UUID>)
@@ -40,6 +42,8 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     let interaction: (InspectorInteraction, Bool) -> Void
     @Binding var pathMode: PathEditMode
     @Binding var penDraft: PenDraft
+    @Binding var rasterSelectionRestoration: RasterSelectionRestoration?
+    let canPasteRasterSelection: Bool
     let commitGesture: CanvasGestureHandler
     private enum Panel: String { case layers = "Layers", inspector = "Inspector" }
     @State private var panel: Panel?
@@ -48,7 +52,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     @State private var rasterSelectionLayerID: UUID?
     @State private var rasterSelection: RasterSelectionRegion?
     @State private var rasterSelectionTool: RasterSelectionTool?
-    @State private var magneticLasso = false
+    @State private var lassoMode = LassoDrawingMode.freehand
     @State private var rasterSelectionMode = RasterSelectionMode.replace
     @State private var wandPending = false
     @State private var selectionReset = UUID()
@@ -147,8 +151,21 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         .onChange(of: pathMode) { _, mode in
             if mode != .select { cropLayerID = nil }
         }
-        .onChange(of: activeRasterSelectionLayer) { _, id in
-            if id == nil { cancelRasterSelection() }
+        .onChange(of: activeRasterSelectionLayer) { _, _ in
+            if activeRasterSelectionLayer == nil { cancelRasterSelection() }
+        }
+        .onChange(of: rasterSelectionRestoration, initial: true) { _, event in
+            guard let event else { return }
+            rasterSelectionRestoration = nil
+            cancelRasterSelection()
+            guard let snapshot = event.selection, snapshot.boardID == artboard.id, snapshot.layerID == selection else { return }
+            if selectingMultiple { toggleMultipleSelection() }
+            cropLayerID = nil
+            setPathMode(.select)
+            rasterSelectionLayerID = snapshot.layerID
+            rasterSelectionTool = snapshot.tool
+            lassoMode = snapshot.lassoMode
+            rasterSelection = snapshot.region
         }
         .onChange(of: activeCropLayer) { _, id in
             if id == nil, pathMode == .select { cropLayerID = nil }
@@ -205,7 +222,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             commitGesture: commitGesture, cropLayerID: activeCropLayer,
             rasterSelectionLayerID: activeRasterSelectionLayer,
             rasterSelectionTool: activeRasterSelectionLayer == nil ? nil : rasterSelectionTool,
-            rasterSelection: rasterSelection, magneticLasso: magneticLasso, rasterSelectionMode: rasterSelectionMode,
+            rasterSelection: rasterSelection, lassoMode: lassoMode, rasterSelectionMode: rasterSelectionMode,
             selectionReset: selectionReset,
             wandPending: { layerID, pending in
                 if activeRasterSelectionLayer == layerID { wandPending = pending }
@@ -635,6 +652,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 setPathMode(.select)
                 wandPending = false
                 rasterSelectionMode = rasterSelection == nil ? .replace : .add
+                lassoMode = .freehand
                 rasterSelectionTool = tool
                 rasterSelectionLayerID = selected.id
             }
@@ -650,27 +668,49 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
     private var rasterSelectionCommands: some View {
         floatingCommands {
             if rasterSelectionTool == .lasso {
-                Button { magneticLasso.toggle() } label: {
-                    commandIcon { MagneticLassoIcon() }
-                        .background(magneticLasso ? Color.primary.opacity(0.20) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 8))
+                lassoModeButton(.polygon, title: "Polygonal Lasso") {
+                    Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                        .font(.system(size: EditorSymbols.toolbarIconSize))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Magnetic Lasso")
-                .accessibilityAddTraits(magneticLasso ? .isSelected : [])
-                .help("Magnetic Lasso")
+                lassoModeButton(.magnetic, title: "Magnetic Lasso") { MagneticLassoIcon() }
+                commandDivider
             }
             selectionModeButton(.add, title: "Add to Selection", symbol: "plus")
             selectionModeButton(.subtract, title: "Subtract from Selection", symbol: "minus")
                 .disabled(rasterSelection == nil)
-            Divider().frame(height: 20).accessibilityHidden(true)
-            commandButton("Keep Selection", symbol: "checkmark") { applyRasterSelection(inverted: false) }
-                .disabled(rasterSelection == nil || wandPending)
-            commandButton("Remove Selected Area", symbol: "trash") { applyRasterSelection(inverted: true) }
-                .disabled(rasterSelection == nil || wandPending)
+            commandButton("Invert Selection", symbol: "circle.lefthalf.filled", action: invertRasterSelection)
+                .disabled(!canEditRasterRegion)
+            commandDivider
+            commandButton("Copy Selection to Layer", symbol: "plus.square.on.square") { applyRasterSelection(.copy) }
+                .disabled(!canEditRasterRegion)
+            commandButton("Cut Selection", symbol: "scissors") { applyRasterSelection(.cut) }
+                .disabled(!canEditRasterRegion)
+            if canPasteRasterSelection { pasteSelectionButton }
+            commandButton("Delete Selected Area", symbol: "trash") { applyRasterSelection(.delete) }
+                .disabled(!canEditRasterRegion)
             commandButton("Deselect", symbol: "xmark", action: deselectRasterRegion)
-                .disabled(rasterSelection == nil && !wandPending)
         }
+    }
+
+    private func lassoModeButton<Icon: View>(_ mode: LassoDrawingMode, title: String,
+                                           @ViewBuilder icon: () -> Icon) -> some View {
+        let active = lassoMode == mode
+        return Button { lassoMode = active ? .freehand : mode } label: {
+            commandIcon { icon() }
+                .background(active ? Color.primary.opacity(0.20) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(title)
+    }
+
+    private var canEditRasterRegion: Bool { rasterSelection != nil && !wandPending }
+
+    private var pasteSelectionButton: some View {
+        commandButton("Paste Selection", symbol: "doc.on.clipboard") { edit(.pasteRasterSelection) }
+            .disabled(hierarchy.isLocked(artboard.insertionParent(for: selection)))
+            .keyboardShortcut("v", modifiers: .command)
     }
 
     private func selectionModeButton(_ mode: RasterSelectionMode, title: String, symbol: String) -> some View {
@@ -685,22 +725,20 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         .help(title)
     }
 
-    private func applyRasterSelection(inverted: Bool) {
-        guard var object = selected, activeRasterSelectionLayer == object.id, let rasterSelection else { return }
-        let mask: RasterLayerMask
-        switch rasterSelection {
-        case .lasso(let lasso):
-            var result = RasterLayerMask(shape: .lasso, inverted: inverted)
-            result.lasso = lasso
-            mask = result
-        case .wand(let region):
-            var result = RasterLayerMask(shape: .wand, inverted: inverted)
-            result.wand = region
-            mask = result
-        }
-        object.raster?.applySelectionMask(mask)
-        deselectRasterRegion()
-        edit(.replace(object))
+    private func applyRasterSelection(_ operation: RasterSelectionOperation) {
+        guard let object = selected, activeRasterSelectionLayer == object.id,
+              let rasterSelection, let rasterSelectionTool else { return }
+        let snapshot = RasterSelectionSnapshot(boardID: artboard.id, layerID: object.id, tool: rasterSelectionTool,
+                                              lassoMode: lassoMode, region: rasterSelection)
+        edit(.rasterSelection(operation, snapshot))
+    }
+
+    private func invertRasterSelection() {
+        guard let rasterSelection, let raster = selected?.raster, let image = images[raster.id],
+              let region = rasterSelection.rasterized(width: image.width, height: image.height) else { return }
+        rasterSelection = region.inverted(inside: raster.crop).map(RasterSelectionRegion.wand)
+        rasterSelectionMode = .replace
+        selectionReset = UUID()
     }
 
     private func cancelRasterSelection() {
@@ -718,8 +756,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
 
     @ViewBuilder
     private var selectionMenu: some View {
-        if selectingMultiple || selected != nil {
-            floatingCommands { selectionCommands }
+        if selectingMultiple || selected != nil || canPasteRasterSelection {
+            floatingCommands {
+                selectionCommands
+                if canPasteRasterSelection { pasteSelectionButton }
+            }
         }
     }
 

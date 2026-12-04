@@ -196,6 +196,36 @@ actor ProjectStore {
         }
     }
 
+    func rasterSelectionClipboard(for layer: CanvasObject, in project: StoredProject) throws -> RasterSelectionClipboard {
+        guard let raster = layer.raster else { throw ProjectError.invalidProject }
+        let url = assetFolder(for: project.id).appendingPathComponent(raster.filename)
+        let data = try Data(contentsOf: url)
+        guard RasterIO.checksum(data) == raster.sha256 else { throw RasterError.invalidOriginal }
+        return RasterSelectionClipboard(layer: layer, original: data)
+    }
+
+    func pasteRasterSelection(_ clipboard: RasterSelectionClipboard, as layer: CanvasObject,
+                              into document: ProjectDocument, over project: StoredProject) throws -> StoredProject {
+        guard let raster = layer.raster, clipboard.layer.raster == raster,
+              RasterIO.checksum(clipboard.original) == raster.sha256 else { throw ProjectError.invalidProject }
+        let assets = assetFolder(for: project.id)
+        try fileManager.createDirectory(at: assets, withIntermediateDirectories: true)
+        let url = assets.appendingPathComponent(raster.filename)
+        let alreadyPresent = fileManager.fileExists(atPath: url.path)
+        if alreadyPresent {
+            let existing = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard RasterIO.checksum(existing) == raster.sha256 else { throw RasterError.invalidOriginal }
+        } else {
+            try clipboard.original.write(to: url, options: .atomic)
+        }
+        do {
+            return try save(document, over: project)
+        } catch {
+            if !alreadyPresent { try? fileManager.removeItem(at: url) }
+            throw error
+        }
+    }
+
     private func publish(_ document: ProjectDocument, previous: UUID?, in folder: URL) throws -> StoredProject {
         try document.validate()
         let revision = UUID()

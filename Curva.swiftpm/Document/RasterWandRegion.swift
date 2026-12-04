@@ -70,6 +70,24 @@ struct RasterWandRegion: Codable, Equatable, Sendable {
         return region.isValid ? region : nil
     }
 
+    func inverted(inside crop: RasterCrop) -> Self? {
+        guard isValid else { return nil }
+        let left = Int(crop.left * Double(width))
+        let top = Int(crop.top * Double(height))
+        let right = min(width, Int(ceil((1 - crop.right) * Double(width))))
+        let bottom = min(height, Int(ceil((1 - crop.bottom) * Double(height))))
+        guard left < right, top < bottom else { return nil }
+        var result = [UInt8](repeating: 0, count: bits.count)
+        for row in top..<bottom {
+            for column in left..<right {
+                let pixel = row * width + column
+                if !contains(pixel: pixel) { result[pixel / 8] |= UInt8(1 << (pixel % 8)) }
+            }
+        }
+        let inverted = Self(width: width, height: height, bits: Data(result))
+        return inverted.isValid ? inverted : nil
+    }
+
     func combining(_ other: Self, mode: RasterSelectionMode) -> Self? {
         guard mode != .replace else { return other }
         guard width == other.width, height == other.height else {

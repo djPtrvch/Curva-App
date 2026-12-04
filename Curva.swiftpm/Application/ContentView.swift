@@ -6,6 +6,8 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var liveEdit: LiveLayerEdit?
     @State private var inspectorInteractions: Set<InspectorInteraction> = []
+    @State private var rasterClipboard: RasterSelectionClipboard?
+    @State private var rasterSelectionRestoration: RasterSelectionRestoration?
     @State private var listing = ProjectListing()
     @State private var session: EditingSession?
     @State private var zoom = CanvasZoom(mode: .fit)
@@ -222,6 +224,7 @@ struct ContentView: View {
             preview: previewLayer,
             interaction: updateInspectorInteraction,
             pathMode: $pathMode, penDraft: $penDraft,
+            rasterSelectionRestoration: $rasterSelectionRestoration, canPasteRasterSelection: rasterClipboard != nil,
             commitGesture: commitCanvasGesture
         )
         .id(artboard.id)
@@ -543,6 +546,7 @@ struct ContentView: View {
             activeArtboard = nil
             selection = nil
             inspectorInteractions.removeAll()
+            rasterSelectionRestoration = nil
             previews = [:]
             Task { await refresh() }
         }
@@ -697,7 +701,13 @@ struct ContentView: View {
         var workspace = document.artboards[boardIndex]
         var nextSelection = selection
 
-        if case .canvasAids(let settings) = edit {
+        if case .rasterSelection(let operation, let snapshot) = edit {
+            editRasterSelection(operation, snapshot: snapshot, document: document, boardIndex: boardIndex)
+            return
+        } else if case .pasteRasterSelection = edit {
+            pasteRasterSelection(document: document, boardIndex: boardIndex)
+            return
+        } else if case .canvasAids(let settings) = edit {
             guard settings.isValid else { return }
             workspace.aids = settings
         } else if case .align(let ids, let alignment, let reference, let key) = edit {
@@ -770,7 +780,8 @@ struct ContentView: View {
             }
 
             switch edit {
-            case .add, .group, .boolean, .move, .deleteLayers, .revealAll, .unlockAll, .canvasAids, .align:
+            case .add, .group, .boolean, .move, .deleteLayers, .revealAll, .unlockAll, .canvasAids, .align,
+                 .rasterSelection, .pasteRasterSelection:
                 return
             case .addTextFromShape:
                 guard hierarchy.rows().first(where: { $0.id == object.id })?.hidden == false,
@@ -823,6 +834,73 @@ struct ContentView: View {
         apply(.change(document, nextSelection))
     }
 
+    private func editRasterSelection(_ operation: RasterSelectionOperation, snapshot: RasterSelectionSnapshot,
+                                     document: ProjectDocument, boardIndex: Int) {
+        guard let session, document.artboards[boardIndex].id == snapshot.boardID else { return }
+        var document = document
+        let board = document.artboards[boardIndex]
+        let hierarchy = LayerHierarchy(board.objects)
+        guard let index = board.objects.firstIndex(where: { $0.id == snapshot.layerID }),
+              let row = hierarchy.rows().first(where: { $0.id == snapshot.layerID }),
+              row.object.raster != nil, !row.hidden, !row.locked else { return }
+
+        let original = board.objects[index]
+        var extracted = original.copy(withID: UUID(), parent: original.parentID, offset: 0)
+        extracted.layerName = "Selection"
+        extracted.raster?.applySelectionMask(snapshot.region.mask(inverted: false))
+        if case .copy = operation {
+            document.artboards[boardIndex].objects.insert(extracted, at: index + 1)
+            apply(.rasterSelectionChange(document, extracted.id, snapshot))
+            return
+        }
+
+        document.artboards[boardIndex].objects[index].raster?.applySelectionMask(snapshot.region.mask(inverted: true))
+        let edit = DocumentEdit.rasterSelectionChange(document, original.id, snapshot)
+        if case .delete = operation {
+            apply(edit)
+            return
+        }
+
+        busy = true
+        Task {
+            do {
+                let contents = try await store.rasterSelectionClipboard(for: extracted, in: session.project)
+                busy = false
+                apply(edit, then: { rasterClipboard = contents })
+            } catch {
+                busy = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func pasteRasterSelection(document: ProjectDocument, boardIndex: Int) {
+        guard let current = session, let rasterClipboard else { return }
+        let board = document.artboards[boardIndex]
+        let parent = board.insertionParent(for: selection)
+        guard !LayerHierarchy(board.objects).isLocked(parent) else { return }
+        var layer = rasterClipboard.layer.copy(withID: UUID(), parent: parent, offset: 0)
+        layer.x = (Double(board.width) - layer.width) / 2
+        layer.y = (Double(board.height) - layer.height) / 2
+        var document = document
+        document.artboards[boardIndex].objects.append(layer)
+
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let saved = try await store.pasteRasterSelection(rasterClipboard, as: layer, into: document, over: current.project)
+                var updated = current
+                updated.record(saved, for: .change(saved.document, layer.id))
+                session = updated
+                selection = layer.id
+                rasterSelectionRestoration = RasterSelectionRestoration(selection: nil)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     private func apply(
         _ edit: DocumentEdit, focus boardID: UUID? = nil, clearing previewID: UUID? = nil,
         automatically: Bool = false, onFailure: (() -> Void)? = nil, then action: (() -> Void)? = nil
@@ -852,10 +930,29 @@ struct ContentView: View {
                     liveEdit = nil
                 }
                 if !automatically {
-                    if case .change(_, let nextSelection) = edit {
+                    var destination = boardID ?? activeArtboard
+                    switch edit {
+                    case .change(_, let nextSelection):
                         selection = nextSelection
+                    case .rasterSelectionChange(_, let nextSelection, _):
+                        selection = nextSelection
+                        rasterSelectionRestoration = RasterSelectionRestoration(selection: nil)
+                    case .undo:
+                        if let snapshot = current.undoDocuments.last?.rasterSelection {
+                            destination = snapshot.boardID
+                            selection = snapshot.layerID
+                            pathMode = .select
+                            rasterSelectionRestoration = RasterSelectionRestoration(selection: snapshot)
+                        }
+                    case .redo:
+                        if let snapshot = current.redoDocuments.last?.rasterSelection {
+                            destination = snapshot.boardID
+                            selection = current.redoDocuments.last?.redoSelection
+                            pathMode = .select
+                            rasterSelectionRestoration = RasterSelectionRestoration(selection: nil)
+                        }
                     }
-                    let board = saved.document.artboards[saved.document.artboardIndex(for: boardID ?? activeArtboard)]
+                    let board = saved.document.artboards[saved.document.artboardIndex(for: destination)]
                     if board.id != currentArtboard(in: current.project.document).id {
                         pathMode = .select
                         penDraft = PenDraft()
@@ -884,14 +981,21 @@ struct ContentView: View {
 
 private enum DocumentEdit {
     case change(ProjectDocument, UUID?)
+    case rasterSelectionChange(ProjectDocument, UUID, RasterSelectionSnapshot)
     case undo
     case redo
 }
 
 private struct EditingSession {
+    struct HistoryEntry {
+        let document: ProjectDocument
+        var rasterSelection: RasterSelectionSnapshot? = nil
+        var redoSelection: UUID? = nil
+    }
+
     private(set) var project: StoredProject
-    private(set) var undoDocuments: [ProjectDocument] = []
-    private(set) var redoDocuments: [ProjectDocument] = []
+    private(set) var undoDocuments: [HistoryEntry] = []
+    private(set) var redoDocuments: [HistoryEntry] = []
 
     init(project: StoredProject) {
         self.project = project
@@ -899,9 +1003,9 @@ private struct EditingSession {
 
     func target(for edit: DocumentEdit) -> ProjectDocument? {
         switch edit {
-        case .change(let document, _): document
-        case .undo: undoDocuments.last
-        case .redo: redoDocuments.last
+        case .change(let document, _), .rasterSelectionChange(let document, _, _): document
+        case .undo: undoDocuments.last?.document
+        case .redo: redoDocuments.last?.document
         }
     }
 
@@ -910,16 +1014,58 @@ private struct EditingSession {
         let previous = project.document
         project = saved
         switch edit {
-        case .change:
-            undoDocuments.append(previous)
+        case .change, .rasterSelectionChange:
+            var entry = HistoryEntry(document: previous)
+            if case .rasterSelectionChange(_, let selection, let snapshot) = edit {
+                entry.rasterSelection = snapshot
+                entry.redoSelection = selection
+            }
+            undoDocuments.append(entry)
             if undoDocuments.count > 100 { undoDocuments.removeFirst() }
             redoDocuments.removeAll()
         case .undo:
-            undoDocuments.removeLast()
-            redoDocuments.append(previous)
+            let entry = undoDocuments.removeLast()
+            redoDocuments.append(HistoryEntry(document: previous, rasterSelection: entry.rasterSelection,
+                                              redoSelection: entry.redoSelection))
         case .redo:
-            redoDocuments.removeLast()
-            undoDocuments.append(previous)
+            let entry = redoDocuments.removeLast()
+            undoDocuments.append(HistoryEntry(document: previous, rasterSelection: entry.rasterSelection,
+                                              redoSelection: entry.redoSelection))
+        }
+    }
+}
+
+extension ContentView {
+    static func checkRasterSelectionHistory() -> ProbeResult {
+        let title = "Raster selection undo and redo"
+        do {
+            var original = try ProjectDocument(name: "Raster Selection History")
+            var layer = CanvasObject(kind: .image, x: 0, y: 0, width: 40, height: 40)
+            layer.raster = RasterReference(id: UUID(), format: .png, width: 40, height: 40,
+                                          sha256: String(repeating: "0", count: 64))
+            original.artboards[0].objects = [layer]
+            let initial = StoredProject(document: original, revision: UUID(), recovered: false)
+            let points = [
+                PathPoint(CGPoint(x: 0, y: 0)), PathPoint(CGPoint(x: 0.75, y: 0)),
+                PathPoint(CGPoint(x: 0.75, y: 0.75))
+            ]
+            let region = RasterSelectionRegion.lasso(RasterLasso(points: points))
+            let snapshot = RasterSelectionSnapshot(boardID: original.artboards[0].id, layerID: layer.id,
+                                                   tool: .lasso, lassoMode: .polygon, region: region)
+            var changed = original
+            changed.artboards[0].objects[0].raster?.applySelectionMask(region.mask(inverted: true))
+            let deletion = StoredProject(document: changed, revision: UUID(), recovered: false)
+            var session = EditingSession(project: initial)
+            session.record(deletion, for: .rasterSelectionChange(changed, layer.id, snapshot))
+            let undo = session.target(for: .undo) == original && session.undoDocuments.last?.rasterSelection == snapshot
+            session.record(StoredProject(document: original, revision: UUID(), recovered: false), for: .undo)
+            let redo = session.target(for: .redo) == changed && session.redoDocuments.last?.redoSelection == layer.id
+            session.record(StoredProject(document: changed, revision: UUID(), recovered: false), for: .redo)
+            let repeated = session.undoDocuments.last?.rasterSelection == snapshot
+            return ProbeResult(title, undo && redo && repeated,
+                               "Image and contour: \(undo). Redo: \(redo). Second undo: \(repeated).")
+        } catch {
+            return ProbeResult(title, false, error.localizedDescription)
         }
     }
 }

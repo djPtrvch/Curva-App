@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 10 · Build 91",
+            "Curva · Stage 10 · Build 92",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -154,7 +154,8 @@ struct DiagnosticsView: View {
         names.append(contentsOf: [
             EditorSymbols.hide, EditorSymbols.show, EditorSymbols.lock, EditorSymbols.unlock,
             EditorSymbols.sendBackward, EditorSymbols.bringForward, EditorSymbols.delete,
-            EditorSymbols.flipHorizontal, EditorSymbols.flipVertical
+            EditorSymbols.flipHorizontal, EditorSymbols.flipVertical, "scissors", "doc.on.clipboard",
+            "circle.lefthalf.filled", "lasso", "wand.and.stars"
         ])
         names.append(contentsOf: TextParagraphAlignment.allCases.map { EditorSymbols.textAlignment($0) })
         let missing = names.filter { UIImage(systemName: $0) == nil }
@@ -214,6 +215,7 @@ struct DiagnosticsView: View {
         checks.append(CanvasChecks.migration())
         let rasterResults = await RasterChecks.run()
         checks.append(contentsOf: rasterResults)
+        checks.append(ContentView.checkRasterSelectionHistory())
         checks.append(await CoverChecks.run())
         checks.append(await ArtboardChecks.run())
         checks.append(await LiveInspectorChecks.run())

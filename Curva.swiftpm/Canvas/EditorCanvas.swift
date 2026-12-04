@@ -50,7 +50,7 @@ struct EditorCanvas: UIViewRepresentable {
     let rasterSelectionLayerID: UUID?
     let rasterSelectionTool: RasterSelectionTool?
     let rasterSelection: RasterSelectionRegion?
-    let magneticLasso: Bool
+    let lassoMode: LassoDrawingMode
     let rasterSelectionMode: RasterSelectionMode
     let selectionReset: UUID
     let wandPending: (UUID, Bool) -> Void
@@ -71,7 +71,7 @@ struct EditorCanvas: UIViewRepresentable {
             closePen: closePen, selectedNodeIndex: selectedNodeIndex,
             pickNode: pickNode, commitGesture: commitGesture, cropLayerID: cropLayerID,
             rasterSelectionLayerID: rasterSelectionLayerID, rasterSelectionTool: rasterSelectionTool,
-            rasterSelection: rasterSelection, magneticLasso: magneticLasso, rasterSelectionMode: rasterSelectionMode,
+            rasterSelection: rasterSelection, lassoMode: lassoMode, rasterSelectionMode: rasterSelectionMode,
             selectionReset: selectionReset, wandPending: wandPending,
             showRasterSelection: showRasterSelection
         )
@@ -118,7 +118,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     private var rasterSelection: RasterSelectionRegion?
     private var showRasterSelection: ((UUID, RasterSelectionTool, RasterSelectionRegion?) -> Void)?
     private var lassoDraft: [PathPoint] = []
-    private var magneticLasso = false
+    private var lassoMode = LassoDrawingMode.freehand
     private var magneticPixels: (source: CGImage, pixels: RasterSelectionPixels)?
     private var lastLassoTouch: PathPoint?
     private var rasterSelectionMode = RasterSelectionMode.replace
@@ -218,7 +218,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         appendPenNode: @escaping (PathNode) -> Void, closePen: @escaping () -> Void,
         selectedNodeIndex: Int?, pickNode: @escaping (Int) -> Void, commitGesture: @escaping CanvasGestureHandler,
         cropLayerID: UUID? = nil, rasterSelectionLayerID: UUID? = nil, rasterSelectionTool: RasterSelectionTool? = nil,
-        rasterSelection: RasterSelectionRegion? = nil, magneticLasso: Bool = false,
+        rasterSelection: RasterSelectionRegion? = nil, lassoMode: LassoDrawingMode = .freehand,
         rasterSelectionMode: RasterSelectionMode = .replace, selectionReset: UUID? = nil,
         wandPending: ((UUID, Bool) -> Void)? = nil,
         showRasterSelection: ((UUID, RasterSelectionTool, RasterSelectionRegion?) -> Void)? = nil
@@ -227,7 +227,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let reset = changedBoard || self.zoom != zoom
             || self.artboard?.width != artboard.width || self.artboard?.height != artboard.height
         let changedRasterTool = self.rasterSelectionLayerID != rasterSelectionLayerID
-            || self.rasterSelectionTool != rasterSelectionTool
+            || self.rasterSelectionTool != rasterSelectionTool || self.lassoMode != lassoMode
+            || self.selectionReset != selectionReset
         let changedMode = self.pathMode != pathMode || self.scope != scope || self.selectingMultiple != selectingMultiple
             || self.cropLayerID != cropLayerID || changedRasterTool
         let changedGradient = self.editingGradient != editingGradient
@@ -262,7 +263,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         self.selectingMultiple = selectingMultiple
         self.editingGradient = editingGradient
         self.cropLayerID = cropLayerID
-        if changedRasterTool || changedBoard || self.selectionReset != selectionReset {
+        if changedRasterTool || changedBoard {
             wandTask?.cancel()
             wandTask = nil
             wandSession = UUID()
@@ -274,12 +275,16 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         self.rasterSelectionLayerID = rasterSelectionLayerID
         self.rasterSelectionTool = rasterSelectionTool
         self.rasterSelection = rasterSelection
-        self.magneticLasso = magneticLasso
+        self.lassoMode = lassoMode
         self.rasterSelectionMode = rasterSelectionMode
         self.wandPending = wandPending
         self.showRasterSelection = showRasterSelection
         if cropLayerID != nil { accessibilityHint = "Drag a corner or edge of the crop frame to trim or restore the image." }
-        if rasterSelectionTool == .lasso { accessibilityHint = "Trace a region of the image, then choose Keep Selection or Hide Selection." }
+        if rasterSelectionTool == .lasso {
+            accessibilityHint = lassoMode == .polygon
+                ? "Tap to add each vertex. Tap the first point or double-tap to close."
+                : "Trace a region of the image."
+        }
         if rasterSelectionTool == .wand { accessibilityHint = "Tap a color to select adjacent pixels." }
         self.gradientInteraction = gradientInteraction
         self.maskInteraction = maskInteraction
@@ -716,6 +721,10 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func doubleTapCanvas(_ gesture: UITapGestureRecognizer) {
+        if rasterSelectionTool == .lasso, lassoMode == .polygon {
+            if canEdit { placeLassoVertex(at: gesture.location(in: self), close: true) }
+            return
+        }
         guard canEdit, pendingGestureID == nil, drag == nil, navigationSample == nil,
               let artboard else { return }
         let location = gesture.location(in: self)
@@ -804,6 +813,10 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
     @objc private func tapCanvas(_ gesture: UITapGestureRecognizer) {
         guard canEdit, pendingGestureID == nil else { return }
         let location = gesture.location(in: self)
+        if rasterSelectionTool == .lasso, lassoMode == .polygon {
+            placeLassoVertex(at: location)
+            return
+        }
         if rasterSelectionTool == .wand {
             guard let object = rasterSelectionObject, let seed = sourcePoint(at: location, in: object, mustBeVisible: true)
             else { return }
@@ -955,9 +968,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             let start = singlePanStart ?? CGPoint(x: location.x - delta.x, y: location.y - delta.y)
             singlePanStart = nil
             if rasterSelectionTool != nil {
-                guard rasterSelectionTool == .lasso, let object = rasterSelectionObject,
+                guard rasterSelectionTool == .lasso, lassoMode != .polygon, let object = rasterSelectionObject,
                       sourcePoint(at: start, in: object, mustBeVisible: true) != nil else { return }
-                if magneticLasso, let reference = object.raster, let source = images[reference.id],
+                if lassoMode == .magnetic, let reference = object.raster, let source = images[reference.id],
                    magneticPixels?.source !== source,
                    let pixels = RasterSelectionPixels(image: source, maximumDimension: 512) {
                     magneticPixels = (source, pixels)
@@ -1146,6 +1159,35 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         return PathPoint(CGPoint(x: x, y: y))
     }
 
+    private func placeLassoVertex(at location: CGPoint, close: Bool = false) {
+        guard let object = rasterSelectionObject, let raster = object.raster,
+              let point = sourcePoint(at: location, in: object, mustBeVisible: lassoDraft.isEmpty) else { return }
+        let source = raster.sourceFrame(in: object.localFrame)
+        let width = Double(source.width * viewport.scale)
+        let height = Double(source.height * viewport.scale)
+        if let first = lassoDraft.first, lassoDraft.count > 2 {
+            let distance = hypot((point.x - first.x) * width, (point.y - first.y) * height)
+            if distance <= 14 {
+                completePolygonLasso(object)
+                return
+            }
+        }
+        let crop = raster.crop
+        let x = min(1 - crop.right, max(crop.left, point.x))
+        let y = min(1 - crop.bottom, max(crop.top, point.y))
+        appendLasso(PathPoint(CGPoint(x: CGFloat(x), y: CGFloat(y))), width: width, height: height)
+        if close { completePolygonLasso(object) }
+        setNeedsDisplay()
+    }
+
+    private func completePolygonLasso(_ object: CanvasObject) {
+        let region = RasterLasso(points: lassoDraft)
+        guard region.isValid else { return }
+        lassoDraft.removeAll()
+        finishLasso(region, object: object)
+        setNeedsDisplay()
+    }
+
     private func recordLasso(at location: CGPoint, object: CanvasObject) {
         guard let raster = object.raster, let point = sourcePoint(at: location, in: object) else { return }
         let source = raster.sourceFrame(in: object.localFrame)
@@ -1153,7 +1195,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         let height = Double(source.height * viewport.scale)
         let previous = lastLassoTouch ?? point
         lastLassoTouch = point
-        if magneticLasso, let pixels = magneticPixels?.pixels {
+        if lassoMode == .magnetic, let pixels = magneticPixels?.pixels {
             let dx = point.x - previous.x
             let dy = point.y - previous.y
             let distance = hypot(dx * width, dy * height)
@@ -1294,6 +1336,17 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         context.setLineDash(phase: 0, lengths: [4 / viewport.scale, 4 / viewport.scale])
         context.addPath(path)
         context.strokePath()
+        if lassoMode == .polygon, let first = lassoDraft.first {
+            let center = CGPoint(x: source.minX + CGFloat(first.x) * source.width,
+                                 y: source.minY + CGFloat(first.y) * source.height)
+            let radius = 4 / viewport.scale
+            context.setLineDash(phase: 0, lengths: [])
+            context.setFillColor(UIColor.white.cgColor)
+            context.setStrokeColor(UIColor.black.cgColor)
+            let handle = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            context.fillEllipse(in: handle)
+            context.strokeEllipse(in: handle)
+        }
     }
 
     private func recordFreehand(at location: CGPoint, final: Bool = false) {
@@ -1498,7 +1551,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             return false
         }
         if gestureRecognizer === singlePan {
-            guard rasterSelectionTool != .wand else { return false }
+            guard rasterSelectionTool != .wand, rasterSelectionTool != .lasso || lassoMode != .polygon else { return false }
             let point = touch.location(in: self)
             if cropLayerID != nil {
                 guard let artboard, let handles = cropHandles(in: LayerHierarchy(artboard.objects).rows()),
@@ -1509,7 +1562,9 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             singlePanStart = point
         }
         guard gestureRecognizer === doubleTap else { return true }
-        guard canEdit, pendingGestureID == nil, cropLayerID == nil, rasterSelectionTool == nil else { return false }
+        guard canEdit, pendingGestureID == nil, cropLayerID == nil else { return false }
+        if rasterSelectionTool == .lasso && lassoMode == .polygon { return true }
+        guard rasterSelectionTool == nil else { return false }
         let location = touch.location(in: self)
         switch pathMode {
         case .select:
