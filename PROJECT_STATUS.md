@@ -1,5 +1,9 @@
 # Curva — статус проекта
 
+## Stage 11 · Build 94
+
+Фотопроба Build 93 на iPadOS 27.2.1 прошла: Vision создал маску для одного объекта. Build 94 подключает результат к растровому слою и общему рендереру. Run и визуальная проверка Build 94 на iPad ожидаются.
+
 **Завершённый этап — 04 · Document & Layers.** Владелец принял Build 22 на iPad 2 декабря 2026 года. В [отчёте Build 22](TEST_REPORT_STAGE_04_BUILD_22.txt) зафиксирован 21 PASS в Swift Playgrounds на iPadOS 27.2.1. Владелец подтвердил ручную приёмку и работу миниатюр Layers.
 
 **Завершённый этап — 05 · Vector Engine.** Владелец принял Stage 05 · Build 34. [Отчёт Build 34](TEST_REPORT_STAGE_05_BUILD_34.txt) содержит 30 PASS в Swift Playgrounds на iPadOS 27.2.1, Compiler ≥ 6.2 · Swift language 5.x. Владелец подтвердил ручную проверку анимации свайпа в Layers.

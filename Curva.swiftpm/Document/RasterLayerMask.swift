@@ -8,6 +8,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
         case vertical = "Vertical"
         case radial = "Radial"
         case lasso = "Lasso"
+        case foreground = "Foreground"
         case wand = "Magic Wand"
     }
 
@@ -21,10 +22,11 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
     var centerY: Double?
     var radialAspect: Double?
     var lasso: RasterLasso?
+    var foregroundPNG: Data?
     var wand: RasterWandRegion?
 
     var editable: Self {
-        guard shape != .radial, shape != .lasso, shape != .wand else { return self }
+        guard shape != .radial, shape != .lasso, shape != .wand, shape != .foreground else { return self }
         var result = self
         let direction = angle ?? (shape == .vertical ? 90 : 0)
         result.shape = .linear
@@ -39,6 +41,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         (shape == .lasso ? lasso?.isValid == true : lasso == nil)
+            && (shape == .foreground ? foregroundPNG?.isEmpty == false : foregroundPNG == nil)
             && (shape == .wand ? wand?.isValid == true : wand == nil)
             && (0...100).contains(position) && (0...100).contains(feather)
             && (-180...180).contains(angle ?? 0)

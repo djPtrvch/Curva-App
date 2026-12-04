@@ -397,7 +397,9 @@ enum SceneRenderer {
         let sourceFrame = CGRect(origin: .zero, size: source.size)
         for mask in masks where mask.lasso == nil {
             let bitmap: CGImage
-            if let wand = mask.wand {
+            if let foreground = mask.foregroundPNG {
+                bitmap = try ForegroundMask.bitmap(foreground)
+            } else if let wand = mask.wand {
                 bitmap = try RasterWandRenderer.image(for: wand, inverted: mask.inverted)
             } else {
                 bitmap = try RasterLayerMaskRenderer.image(for: mask)

@@ -38,6 +38,12 @@ struct RasterReference: Codable, Equatable, Sendable {
     }
 
     mutating func updateLayerMask(_ mask: RasterLayerMask?) {
+        if mask == nil, layerMask?.shape == .foreground {
+            var previous = previousSelectionMasks ?? []
+            layerMask = previous.popLast()
+            previousSelectionMasks = previous.isEmpty ? nil : previous
+            return
+        }
         if mask == nil || mask?.shape != layerMask?.shape { previousSelectionMasks = nil }
         layerMask = mask
     }

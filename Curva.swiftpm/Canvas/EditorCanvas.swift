@@ -634,7 +634,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
               let id = selection.first, let artboard,
               let row = LayerHierarchy(artboard.objects).rows().first(where: { $0.id == id }),
               !row.hidden, !row.locked, let mask = row.object.raster?.layerMask,
-              !mask.bypassed, mask.shape != .lasso, mask.shape != .wand else { return nil }
+              !mask.bypassed, mask.shape != .lasso, mask.shape != .wand, mask.shape != .foreground else { return nil }
         return RasterMaskHandles(object: row.object, mask: mask, viewport: viewport)
     }
 

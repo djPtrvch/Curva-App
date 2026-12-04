@@ -997,6 +997,16 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 .buttonStyle(InspectorButtonStyle(selected: activeCropLayer != nil))
                 .accessibilityAddTraits(activeCropLayer != nil ? .isSelected : [])
                 .disabled(busy || editingLocked || hierarchy.rows().first(where: { $0.id == selected.id })?.hidden != false)
+                if let raster = selected.raster, let image = images[raster.id] {
+                    RemoveBackgroundButton(image: image, object: selected) { data in
+                        var updated = selected
+                        updated.raster?.applySelectionMask(RasterLayerMask(shape: .foreground, foregroundPNG: data))
+                        cancelRasterSelection()
+                        edit(.replace(updated))
+                    }
+                    .id(selected.id)
+                    .disabled(busy || editingLocked || raster.visibleMasks.contains { $0.shape == .foreground })
+                }
                 ImageAdjustmentsInspector(
                     object: selected,
                     interaction: { interaction(.imageAdjustment($0), $1) },
