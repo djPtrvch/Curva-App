@@ -22,6 +22,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
     var centerY: Double?
     var radialAspect: Double?
     var lasso: RasterLasso?
+    var edgeInset: Int?
     var foregroundPNG: Data?
     var wand: RasterWandRegion?
 
@@ -41,6 +42,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         (shape == .lasso ? lasso?.isValid == true : lasso == nil)
+            && (-6...6).contains(edgeInset ?? 0)
             && (shape == .foreground ? foregroundPNG?.isEmpty == false : foregroundPNG == nil)
             && (shape == .wand ? wand?.isValid == true : wand == nil)
             && (0...100).contains(position) && (0...100).contains(feather)

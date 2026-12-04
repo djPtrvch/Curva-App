@@ -213,7 +213,10 @@ struct ContentView: View {
         let board = currentArtboard(in: session.project.document)
         let artboard = liveEdit?.previewing(board) ?? board
         return EditorWorkspace(
-            artboard: artboard, selection: selection, images: previews, zoom: zoom,
+            artboard: artboard, selection: selection, images: previews, originalURL: { reference in
+                let folder = await store.assetFolder(for: session.project.id)
+                return folder.appendingPathComponent(reference.filename)
+            }, zoom: zoom,
             busy: editorBusy,
             backButton: projectBackButton,
             header: { singleRow, railWidth in

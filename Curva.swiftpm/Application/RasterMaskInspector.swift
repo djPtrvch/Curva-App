@@ -18,6 +18,13 @@ struct RasterMaskInspector: View {
                         get: { !mask.bypassed },
                         set: { set(\.bypassed, value: !$0) }
                     ))
+                    if mask.shape == .foreground {
+                        Stepper("Edge Inset  \(mask.edgeInset ?? 0) px", value: Binding(
+                            get: { mask.edgeInset ?? 0 },
+                            set: { set(\.edgeInset, value: $0) }
+                        ), in: -6...6)
+                        .font(.footnote)
+                    }
                     Button("Remove Mask") { preview(nil) }
                         .buttonStyle(InspectorButtonStyle())
                 }
@@ -38,6 +45,7 @@ struct RasterMaskInspector: View {
                 updated.lasso = nil
                 updated.wand = nil
                 updated.foregroundPNG = nil
+                updated.edgeInset = nil
             }
             preview(updated)
         } label: {
