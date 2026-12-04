@@ -5,29 +5,41 @@ import Vision
 
 enum ForegroundMask {
     private static let context = CIContext()
-    static func generate(for image: CGImage, personOnly: Bool) throws -> Data? {
+    static func generate(for image: CGImage) throws -> Data? {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        let result: VNInstanceMaskObservation?
-        if personOnly {
-            let request = VNGeneratePersonInstanceMaskRequest()
-            try handler.perform([request])
-            result = request.results?.first
-        } else {
-            let request = VNGenerateForegroundInstanceMaskRequest()
-            try handler.perform([request])
-            result = request.results?.first
-        }
-        guard let observation = result, !observation.allInstances.isEmpty else { return nil }
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        try handler.perform([request])
+        guard let observation = request.results?.first, !observation.allInstances.isEmpty else { return nil }
         let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
         let mask = CIImage(cvPixelBuffer: buffer)
+        let refined = refine(mask, using: CIImage(cgImage: image))
         let gray = CGColorSpaceCreateDeviceGray()
         let data = NSMutableData()
-        guard let bitmap = context.createCGImage(mask, from: mask.extent, format: .L8, colorSpace: gray),
+        guard let bitmap = context.createCGImage(refined, from: mask.extent, format: .L8, colorSpace: gray),
               let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { throw RasterError.adjustmentFailed }
         CGImageDestinationAddImage(destination, bitmap, nil)
         guard CGImageDestinationFinalize(destination) else { throw RasterError.adjustmentFailed }
         return data as Data
+    }
+
+    private static func refine(_ mask: CIImage, using original: CIImage) -> CIImage {
+        // Vision and the guide both use the oriented source pixel grid.
+        guard original.extent == mask.extent else { return mask }
+        let radius = min(5, max(2, max(mask.extent.width, mask.extent.height) / 800))
+        let guided = mask.clampedToExtent().applyingFilter("CIGuidedFilter", parameters: [
+            "inputGuideImage": original.clampedToExtent(),
+            kCIInputRadiusKey: radius,
+            "inputEpsilon": 0.001
+        ]).cropped(to: mask.extent)
+
+        // Reduce weak background coverage, retaining a continuous transition.
+        // f(x) = 0.8x + 0.2(3x² - 2x³) preserves solid black and white.
+        let curve = CIVector(x: 0, y: 0.8, z: 0.6, w: -0.4)
+        return guided.applyingFilter("CIColorPolynomial", parameters: [
+            "inputRedCoefficients": curve, "inputGreenCoefficients": curve,
+            "inputBlueCoefficients": curve
+        ])
     }
 
     private static let cache = NSCache<NSData, NSCache<NSNumber, CGImage>>()
