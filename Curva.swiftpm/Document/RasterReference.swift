@@ -22,8 +22,25 @@ struct RasterReference: Codable, Equatable, Sendable {
     var crop = RasterCrop()
     var adjustments: ImageAdjustments?
     var layerMask: RasterLayerMask?
+    var previousSelectionMasks: [RasterLayerMask]? = nil
 
     var filename: String { "\(id.uuidString).\(format.fileExtension)" }
+
+    var visibleMasks: [RasterLayerMask] {
+        guard let layerMask, !layerMask.bypassed else { return [] }
+        return (previousSelectionMasks ?? []) + [layerMask]
+    }
+
+    mutating func applySelectionMask(_ mask: RasterLayerMask) {
+        let existing = visibleMasks
+        previousSelectionMasks = existing.isEmpty ? nil : existing
+        layerMask = mask
+    }
+
+    mutating func updateLayerMask(_ mask: RasterLayerMask?) {
+        if mask == nil || mask?.shape != layerMask?.shape { previousSelectionMasks = nil }
+        layerMask = mask
+    }
 
     func sourceFrame(in frame: CGRect) -> CGRect {
         let width = frame.width / CGFloat(1 - crop.left - crop.right)
@@ -35,6 +52,7 @@ struct RasterReference: Codable, Equatable, Sendable {
     var isValid: Bool {
         width > 0 && height > 0 && sha256.count == 64 && crop.isValid && adjustments?.isValid != false
             && layerMask?.isValid != false
+            && previousSelectionMasks?.allSatisfy(\.isValid) != false
     }
 }
 

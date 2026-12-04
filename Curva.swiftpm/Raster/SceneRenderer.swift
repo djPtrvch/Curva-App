@@ -382,8 +382,9 @@ enum SceneRenderer {
         defer { context.restoreGState() }
         context.concatenate(object.documentTransform)
         context.clip(to: frame)
-        let mask: RasterLayerMask? = reference.layerMask.flatMap { $0.bypassed ? nil : $0 }
-        if let mask, let lasso = mask.lasso {
+        let masks = reference.visibleMasks
+        for mask in masks {
+            guard let lasso = mask.lasso else { continue }
             let coverage = CGMutablePath()
             if mask.inverted { coverage.addRect(source) }
             coverage.addPath(lasso.path(in: source))
@@ -394,11 +395,13 @@ enum SceneRenderer {
         context.translateBy(x: source.minX, y: source.maxY)
         context.scaleBy(x: 1, y: -1)
         let sourceFrame = CGRect(origin: .zero, size: source.size)
-        if let mask, let wand = mask.wand {
-            let bitmap = try RasterWandRenderer.image(for: wand, inverted: mask.inverted)
-            context.clip(to: sourceFrame, mask: bitmap)
-        } else if let mask, mask.lasso == nil {
-            let bitmap = try RasterLayerMaskRenderer.image(for: mask)
+        for mask in masks where mask.lasso == nil {
+            let bitmap: CGImage
+            if let wand = mask.wand {
+                bitmap = try RasterWandRenderer.image(for: wand, inverted: mask.inverted)
+            } else {
+                bitmap = try RasterLayerMaskRenderer.image(for: mask)
+            }
             context.clip(to: sourceFrame, mask: bitmap)
         }
         context.draw(image, in: sourceFrame)

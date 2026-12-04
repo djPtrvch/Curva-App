@@ -429,12 +429,14 @@ enum RasterChecks {
               case .wand(let united) = union else { return false }
         let mixed = united.contains(pixel: 3 * region.width + 25)
             && !united.contains(pixel: 9 * region.width + 25) && afterLasso.bits == region.bits
-        let outline = both.boundary()
-        let boundary = !outline.isEmpty && outline.boundingBoxOfPath.width == 1
+        let contours = both.closedContours()
+        let boundary = !contours.moving.isEmpty && contours.moving.boundingBoxOfPath.width == 1
+        let singlePixel = RasterWandRegion(width: 1, height: 1, bits: Data([1])).closedContours()
+        let stableDetails = singlePixel.moving.isEmpty && !singlePixel.small.isEmpty
         let point = PathPoint(CGPoint(x: 0.26, y: 0.5))
         let snapped = pixels.snap(point, radiusX: 0.17, radiusY: 0.2)
         let edge = snapped.x > point.x && abs(snapped.x - (1.0 / 3.0)) < 0.068
-        return connected && edge && combined && removed && boundary && mixed
+        return connected && edge && combined && removed && boundary && stableDetails && mixed
     }
 
     private static func adjustmentSamples(

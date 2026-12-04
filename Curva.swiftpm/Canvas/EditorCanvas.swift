@@ -1267,7 +1267,8 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
             tx: upperLeft.x, ty: upperLeft.y
         )
         let normalized = selectionOutline.boundary(for: rasterSelection)
-        let path = normalized?.copy(using: &transform)
+        let path = normalized?.moving.copy(using: &transform)
+        let small = normalized?.small?.copy(using: &transform)
         let clip = CGMutablePath()
         let frame = object.localFrame
         clip.move(to: screen(frame.origin))
@@ -1275,7 +1276,7 @@ final class CanvasSurface: UIView, UIGestureRecognizerDelegate {
         clip.addLine(to: screen(CGPoint(x: frame.maxX, y: frame.maxY)))
         clip.addLine(to: screen(CGPoint(x: frame.minX, y: frame.maxY)))
         clip.closeSubpath()
-        selectionOutline.update(path, crop: clip)
+        selectionOutline.update(path, small: small, crop: clip)
     }
 
     private func drawLassoDraft(in context: CGContext, object: CanvasObject, source: CGRect) {

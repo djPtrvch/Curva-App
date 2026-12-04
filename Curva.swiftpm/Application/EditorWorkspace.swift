@@ -651,7 +651,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         floatingCommands {
             if rasterSelectionTool == .lasso {
                 Button { magneticLasso.toggle() } label: {
-                    commandIcon(EditorSymbols.magneticLasso)
+                    commandIcon { MagneticLassoIcon() }
                         .background(magneticLasso ? Color.primary.opacity(0.20) : .clear,
                                     in: RoundedRectangle(cornerRadius: 8))
                 }
@@ -664,11 +664,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             selectionModeButton(.subtract, title: "Subtract from Selection", symbol: "minus")
                 .disabled(rasterSelection == nil)
             Divider().frame(height: 20).accessibilityHidden(true)
-            selectionAction("Keep", accessibilityTitle: "Keep Selection") { applyRasterSelection(inverted: false) }
+            commandButton("Keep Selection", symbol: "checkmark") { applyRasterSelection(inverted: false) }
                 .disabled(rasterSelection == nil || wandPending)
-            selectionAction("Hide", accessibilityTitle: "Hide Selection") { applyRasterSelection(inverted: true) }
+            commandButton("Remove Selected Area", symbol: "trash") { applyRasterSelection(inverted: true) }
                 .disabled(rasterSelection == nil || wandPending)
-            selectionAction("Deselect", accessibilityTitle: "Deselect", action: deselectRasterRegion)
+            commandButton("Deselect", symbol: "xmark", action: deselectRasterRegion)
                 .disabled(rasterSelection == nil && !wandPending)
         }
     }
@@ -685,18 +685,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         .help(title)
     }
 
-    private func selectionAction(_ title: String, accessibilityTitle: String,
-                                 action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 8)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(accessibilityTitle)
-    }
-
     private func applyRasterSelection(inverted: Bool) {
         guard var object = selected, activeRasterSelectionLayer == object.id, let rasterSelection else { return }
         let mask: RasterLayerMask
@@ -710,7 +698,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             result.wand = region
             mask = result
         }
-        object.raster?.layerMask = mask
+        object.raster?.applySelectionMask(mask)
         deselectRasterRegion()
         edit(.replace(object))
     }
@@ -979,7 +967,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                 RasterMaskInspector(mask: selected.raster?.layerMask) { mask in
                     cancelRasterSelection()
                     var updated = selected
-                    updated.raster?.layerMask = mask
+                    updated.raster?.updateLayerMask(mask)
                     preview(updated)
                 }
                 .id(selected.id)

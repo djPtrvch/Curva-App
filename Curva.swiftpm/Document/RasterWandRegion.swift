@@ -82,43 +82,6 @@ struct RasterWandRegion: Codable, Equatable, Sendable {
         return region.isValid ? region : nil
     }
 
-    func boundary() -> CGPath {
-        let path = CGMutablePath()
-        guard isValid else { return path }
-        func filled(_ x: Int, _ y: Int) -> Bool {
-            x >= 0 && y >= 0 && x < width && y < height && contains(pixel: y * width + x)
-        }
-        func append(from x: Int, _ y: Int, to endX: Int, _ endY: Int) {
-            path.move(to: CGPoint(x: CGFloat(x) / CGFloat(width), y: CGFloat(y) / CGFloat(height)))
-            path.addLine(to: CGPoint(x: CGFloat(endX) / CGFloat(width), y: CGFloat(endY) / CGFloat(height)))
-        }
-        for y in 0...height {
-            var start: Int?
-            for x in 0...width {
-                let edge = x < width && filled(x, y - 1) != filled(x, y)
-                if edge {
-                    if start == nil { start = x }
-                } else if let from = start {
-                    append(from: from, y, to: x, y)
-                    start = nil
-                }
-            }
-        }
-        for x in 0...width {
-            var start: Int?
-            for y in 0...height {
-                let edge = y < height && filled(x - 1, y) != filled(x, y)
-                if edge {
-                    if start == nil { start = y }
-                } else if let from = start {
-                    append(from: x, from, to: x, y)
-                    start = nil
-                }
-            }
-        }
-        return path
-    }
-
     func contains(pixel: Int) -> Bool {
         bits[pixel / 8] & UInt8(1 << (pixel % 8)) != 0
     }
