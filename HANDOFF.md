@@ -1,12 +1,22 @@
-# Curva — передача к Stage 10 · Advanced Image Editing
+# Curva — рабочая передача Stage 10
 
-## Приёмка Stage 09
+## Как продолжить или восстановить проект
 
-**Stage 09 · Raster Engine завершён. Принята сборка 74.** Владелец подтвердил ручную проверку на iPad. Диагностика Swift Playgrounds на iPadOS 27.2.1 показала **48 PASS**, включая **Image adjustments round-trip** с `Matches original: true`. Layers и Inspector используют одну правую панель. [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt) · [Архив Build 74](CURVA_STAGE_09_BUILD_74.zip)
+Рабочая ветка проекта на GitHub — `fix/stage-09-inspector` в репозитории `djPtrvch/Curva-App`. В новой сессии сверяйте её удалённый коммит, клонируйте ветку в пустой каталог и прочитайте `AGENTS.md`, `PROJECT_STATUS.md` и этот файл. Исходники находятся в `Curva.swiftpm`.
 
-## Основа для Stage 10
+```sh
+git clone --branch fix/stage-09-inspector https://github.com/djPtrvch/Curva-App.git
+```
 
-- Исходники находятся в `Curva.swiftpm`. Схема документа **v22** читает v1–v21. Image Adjustments хранит параметры и обход отдельно от исходного файла. Общий `SceneRenderer` применяет их на холсте, в миниатюрах и при экспорте.
-- Прочитайте [AGENTS.md](AGENTS.md), [PROJECT_STATUS.md](PROJECT_STATUS.md), [UI_GUIDELINES.md](UI_GUIDELINES.md), [ROADMAP.md](ROADMAP.md) и §§ 14–15, 28, 30 и 37 [SPECIFICATION.md](SPECIFICATION.md). Детали конвейера и критерии проверок описаны в [GRAPHIC_APP_PLAN.md](GRAPHIC_APP_PLAN.md).
-- Начните с **Curves, Levels и HSL**. Ведите параметры в модели изображения и применяйте через общий рендерер. Проверьте нейтральные значения, сброс и обход, Undo/Redo, сохранение и соответствие экспорту.
-- Художественные пресеты сняты после проверки Build 83. После растровых масок следуют Lasso и Magic Wand. Удаление фона и векторизация запланированы на Stage 11. [Дорожная карта](ROADMAP.md)
+Для восстановления именно **Build 91** откройте отдельную рабочую копию на коммите `7711065a69c0c439ece664211ad1ba01d8e7ff4a`. Там находятся исходники и оба архива. Build 90 был восстановлен из архива владельца в коммите `0c361d5`. История между опубликованным Build 71 и восстановленным снимком Build 90 в этой ветке представлена одним коммитом.
+
+- `CURVA_STAGE_10_BUILD_90.zip` · SHA-256 `5ff995fec585dc7376c5f501cd589e56182ccd614291e4723e08255ffc337dfe`
+- `CURVA_STAGE_10_BUILD_91.zip` · SHA-256 `6d3cbc25ca0d205d5f65605b37f28d84a18e2c9fd6ecde55b79c389cb5d0e1bf`
+
+Для каждой следующей выдаваемой сборки сохраняйте в рабочей ветке исходники, ZIP и короткий сценарий проверки. После отправки коммита на GitHub подтвердите, что архив читается по ссылке на этот коммит. Обновляйте этот файл при смене точки восстановления.
+
+## Состояние этапов
+
+**Stage 09 · Raster Engine завершён, принята сборка 74.** В отчёте Swift Playgrounds на iPad зафиксировано 48 PASS, включая Image adjustments round-trip. [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt)
+
+**Stage 10 · Advanced Image Editing, Build 91 ожидает Run на iPad.** В сборке доступны Curves, Levels, HSL, растровые маски, Lasso и Magic Wand. В Build 91 проверяются монохромный магнит, значки нижней панели, движение пунктира и сохранение предыдущих вырезов. [Что проверить на iPad](README.md#что-проверить-на-ipad) · [Статус проекта](PROJECT_STATUS.md)
