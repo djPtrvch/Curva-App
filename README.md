@@ -1,4 +1,8 @@
-# Curva — Stage 10 · Build 93
+# Curva — Stage 11 · Build 97
+
+## Что проверить на iPad · Stage 11 · Build 97
+
+Откройте тот же портрет, на котором Build 96 показал «Curva could not apply image adjustments.». Нажмите Inspector → Remove Background. Фон должен исчезнуть, Undo — вернуть его. Diagnostics → Pick Photo for Vision теперь проверяет сохранение и чтение маски PNG. Архив CURVA_STAGE_11_BUILD_97.zip.
 
 ## Что проверить на iPad · Stage 11 · Build 96
 

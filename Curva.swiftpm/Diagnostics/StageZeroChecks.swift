@@ -231,18 +231,14 @@ enum StageZeroChecks {
             ] as CFDictionary)
         else { return ProbeResult("Vision foreground", false, "Could not read the selected image.") }
 
-        let request = VNGenerateForegroundInstanceMaskRequest()
-        let handler = VNImageRequestHandler(cgImage: thumbnail, options: [:])
         do {
-            try handler.perform([request])
-            guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
+            guard let png = try ForegroundMask.generate(for: thumbnail) else {
                 return ProbeResult("Vision foreground", false, "No foreground instance found. Try a clear subject.")
             }
-            _ = try observation.generateScaledMaskForImage(
-                forInstances: observation.allInstances,
-                from: handler
-            )
-            return ProbeResult("Vision foreground", true, "Mask generated for \(observation.allInstances.count) instance(s).")
+            let bitmap = try ForegroundMask.bitmap(png, inset: 0)
+            let correctSize = bitmap.width == thumbnail.width && bitmap.height == thumbnail.height
+            return ProbeResult("Vision foreground", correctSize,
+                               "Decoded foreground PNG: \(bitmap.width) × \(bitmap.height) px.")
         } catch {
             return ProbeResult("Vision foreground", false, error.localizedDescription)
         }

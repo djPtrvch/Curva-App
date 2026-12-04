@@ -1,3 +1,6 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
@@ -14,21 +17,75 @@ enum ForegroundMask {
         let mask = CIImage(cvPixelBuffer: buffer)
         let refined = refine(mask, using: CIImage(cgImage: image))
         let gray = CGColorSpaceCreateDeviceGray()
+        if let bitmap = context.createCGImage(refined, from: mask.extent, format: .L8,
+                                               colorSpace: gray, deferred: false),
+           let png = encode(bitmap) {
+            return png
+        }
+        let bitmap = try visionBitmap(buffer)
+        guard let png = encode(bitmap) else { throw MaskError.encoding }
+        return png
+    }
+
+    private enum MaskError: LocalizedError {
+        case pixels, encoding
+
+        var errorDescription: String? {
+            switch self {
+            case .pixels: return "Could not read the foreground mask from Vision."
+            case .encoding: return "Could not save the foreground mask as PNG."
+            }
+        }
+    }
+
+    private static func encode(_ bitmap: CGImage) -> Data? {
         let data = NSMutableData()
-        guard let bitmap = context.createCGImage(refined, from: mask.extent, format: .L8, colorSpace: gray),
-              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-        else { throw RasterError.adjustmentFailed }
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
         CGImageDestinationAddImage(destination, bitmap, nil)
-        guard CGImageDestinationFinalize(destination) else { throw RasterError.adjustmentFailed }
+        guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
+    }
+
+    private static func visionBitmap(_ buffer: CVPixelBuffer) throws -> CGImage {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw MaskError.pixels }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw MaskError.pixels }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        var bytes = Data()
+        bytes.reserveCapacity(width * height)
+        for y in 0..<height {
+            let row = base.advanced(by: y * stride)
+            switch format {
+            case kCVPixelFormatType_OneComponent8:
+                bytes.append(row.assumingMemoryBound(to: UInt8.self), count: width)
+            case kCVPixelFormatType_OneComponent32Float:
+                let samples = row.assumingMemoryBound(to: Float.self)
+                for x in 0..<width {
+                    let alpha = samples[x].isFinite ? min(1, max(0, samples[x])) : 0
+                    bytes.append(UInt8((alpha * 255).rounded()))
+                }
+            default: throw MaskError.pixels
+            }
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                  bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { throw MaskError.pixels }
+        return image
     }
 
     private static func refine(_ mask: CIImage, using original: CIImage) -> CIImage {
         // Vision and the guide both use the oriented source pixel grid.
         guard original.extent == mask.extent else { return mask }
         let radius = min(5, max(2, max(mask.extent.width, mask.extent.height) / 800))
-        let guided = mask.clampedToExtent().applyingFilter("CIGuidedFilter", parameters: [
-            "inputGuideImage": original.clampedToExtent(),
+        let guided = mask.applyingFilter("CIGuidedFilter", parameters: [
+            "inputGuideImage": original,
             kCIInputRadiusKey: radius,
             "inputEpsilon": 0.001
         ]).cropped(to: mask.extent)

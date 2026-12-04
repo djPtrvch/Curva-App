@@ -1,5 +1,9 @@
 # Curva — журнал ошибок сборки
 
+## Stage 11 · Build 96 → 97 · Remove Background
+
+На портрете после нажатия Remove Background появилось «Curva could not apply image adjustments.». Номер строки и версия среды на скриншоте отсутствуют. В ForegroundMask.swift рендер уточнения и запись PNG имели общую ошибку. Точный отказ на устройстве ещё не установлен. Build 97 использует конечную область для guided filter и резервное кодирование буфера Vision. Фотопроба теперь проверяет также декодирование PNG. Повторный запуск на iPad ожидается.
+
 Статусы указывают, что подтверждено. «Исправлено в исходниках» означает, что исправление внесено. «Подтверждено на iPad» требует Run или диагностического отчёта, связанного с конкретной сборкой.
 
 Build 63 принят на iPad. В отчёте подтверждены Canvas object selection, Editable stroke outline, Stroke placement on letter outlines и Text frame grows with font size. Владелец подтвердил работу перетаскивания в Layers после замены жеста в Build 56. Исторические результаты относятся к указанным сборкам. [Отчёт Build 63](TEST_REPORT_STAGE_08_BUILD_63.txt)
