@@ -12,7 +12,7 @@ enum ImageTrace {
         }
     }
 
-    static func path(url: URL, reference: RasterReference) throws -> VectorPath {
+    static func fills(url: URL, reference: RasterReference) throws -> [TraceFill] {
         let image = try RasterIO.image(at: url, reference: reference, preview: true,
                                        previewLimit: RasterWandRegion.maximumDimension)
         let adjusted = try RasterAdjustmentRenderer.render(image, reference: reference)
@@ -31,23 +31,10 @@ enum ImageTrace {
             try SceneRenderer.drawImage(adjusted, object: frame, reference: reference, in: context)
         }
         try Task.checkCancellation()
-        return try silhouette(pixels, width: width, height: height)
+        return try TracePalette.fills(pixels, width: width, height: height)
     }
 
-    static func silhouette(_ rgba: [UInt8], width: Int, height: Int) throws -> VectorPath {
-        // Transparent artwork is traced by coverage. For opaque artwork trace dark ink.
-        let transparent = stride(from: 3, to: rgba.count, by: 4).contains { rgba[$0] < 128 }
-        var bits = Data(count: (width * height + 7) / 8)
-        for y in 0..<height {
-            try Task.checkCancellation()
-            for x in 0..<width {
-                let pixel = y * width + x
-                let i = pixel * 4
-                let luminance = 54 * Int(rgba[i]) + 183 * Int(rgba[i+1]) + 19 * Int(rgba[i+2])
-                let inside = transparent ? rgba[i+3] >= 128 : luminance < 128 * Int(rgba[i+3])
-                if inside { bits[pixel / 8] |= UInt8(1 << (pixel % 8)) }
-            }
-        }
+    static func contour(_ bits: Data, width: Int, height: Int) throws -> VectorPath {
         guard bits.contains(where: { $0 != 0 }) else { throw Failure.empty }
         let region = RasterWandRegion(width: width, height: height, bits: bits)
         var contours: [[PathNode]] = []
@@ -55,8 +42,7 @@ enum ImageTrace {
         try region.forEachPixelContour { vertices, _ in
             try Task.checkCancellation()
             let points = vertices.map { CGPoint(x: $0.x * CGFloat(width), y: $0.y * CGFloat(height)) }
-            let loop = PencilStroke.simplified(points + [points[0]], tolerance: 0.6).dropLast()
-            let anchors = loop.count >= 3 ? Array(loop) : points
+            let anchors = TracePolygon.anchors(points)
             count += anchors.count
             guard count <= VectorPath.maximumNodes else { throw Failure.complex }
             contours.append(anchors.map { PathNode(anchor: CGPoint(x: $0.x / CGFloat(width), y: $0.y / CGFloat(height))) })

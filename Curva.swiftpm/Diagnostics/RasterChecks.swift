@@ -17,7 +17,7 @@ enum RasterChecks {
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
         let clipboard = await checkRasterSelectionClipboard(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSelectionAlpha(), checkLocalCorrection(), checkMaskBrush(), checkEdgeNoise(), checkImageTrace()]
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSelectionAlpha(), checkLocalCorrection(), checkMaskBrush(), checkEdgeNoise(), checkImageTrace(), checkColorTrace()]
     }
 
     private static func checkImageTrace() -> ProbeResult {
@@ -29,7 +29,7 @@ enum RasterChecks {
             }
         }
         do {
-            let path = try ImageTrace.silhouette(rgba, width: size, height: size)
+            guard let path = try TracePalette.fills(rgba, width: size, height: size).first?.path else { throw ImageTrace.Failure.empty }
             let saved = try JSONEncoder().encode(path)
             let reopened = try JSONDecoder().decode(VectorPath.self, from: saved)
             let geometry = reopened.path(in: CGRect(x: 0, y: 0, width: size, height: size))
@@ -38,6 +38,34 @@ enum RasterChecks {
                 && !geometry.contains(CGPoint(x: 3, y: 11))
             return ProbeResult("Image Trace", ok, "Editable ring and hole survive a document path round-trip.")
         } catch { return ProbeResult("Image Trace", false, error.localizedDescription) }
+    }
+
+    static func checkColorTrace() -> ProbeResult {
+        let w = 190, h = 160
+        let corners = [CGPoint(x: 12, y: 145), CGPoint(x: 123, y: 9), CGPoint(x: 171, y: 127)]
+        var pixels = [UInt8](repeating: 255, count: w*h*4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let inside = corners.indices.allSatisfy { i in
+                    let a = corners[i], b = corners[(i+1)%3]
+                    return (b.x-a.x)*(CGFloat(y)+0.5-a.y) >= (b.y-a.y)*(CGFloat(x)+0.5-a.x)
+                }
+                let index = (y*w+x)*4
+                if inside {
+                    pixels[index+1] = 0
+                    pixels[index+2] = 0
+                } else if (2..<16).contains(x) && (2..<16).contains(y) {
+                    for channel in 0..<3 { pixels[index+channel] = 77 }
+                }
+            }
+        }
+        do {
+            let fills = try TracePalette.fills(pixels, width: w, height: h)
+            let triangle = fills.first { $0.color.red == 1 && $0.color.green == 0 }
+            let gray = fills.first { $0.color.red == 77.0/255 && $0.color.blue == 77.0/255 }
+            let ok = fills.count == 2 && gray?.path.nodeCount == 4 && triangle?.path.nodeCount == 3
+            return ProbeResult("Color Image Trace", ok, "Red triangle with three straight sides and a separate gray square.")
+        } catch { return ProbeResult("Color Image Trace", false, error.localizedDescription) }
     }
 
     private static func checkEdgeNoise() -> ProbeResult {

@@ -805,23 +805,34 @@ struct ContentView: View {
                     pathMode = .select
                 })
                 return
-            case .trace(let source, let path):
-                guard source == object, !object.hidden, path.isValid,
+            case .trace(let source, let fills):
+                guard source == object, !object.hidden, !fills.isEmpty,
                       hierarchy.rows().first(where: { $0.id == object.id })?.hidden == false else { return }
-                var traced = CanvasObject(kind: .path, x: object.x, y: object.y, width: object.width, height: object.height)
-                traced.vectorPath = path
-                traced.parentID = object.parentID
-                traced.rotation = object.rotation
-                traced.flippedHorizontally = object.flippedHorizontally
-                traced.flippedVertically = object.flippedVertically
-                traced.layerName = "Image Trace"
-                var style = LayerStyle()
-                style.customFill = RGBA(red: 0, green: 0, blue: 0, alpha: 1)
-                style.opacity = object.style?.opacity ?? 1
-                traced.style = style
+                let layers = fills.enumerated().map { offset, fill in
+                    var traced = CanvasObject(kind: .path, x: object.x, y: object.y, width: object.width, height: object.height)
+                    traced.vectorPath = fill.path
+                    traced.parentID = object.parentID
+                    traced.rotation = object.rotation
+                    traced.flippedHorizontally = object.flippedHorizontally
+                    traced.flippedVertically = object.flippedVertically
+                    traced.layerName = fills.count == 1 ? "Image Trace" : "Color \(offset + 1)"
+                    var style = LayerStyle()
+                    style.customFill = fill.color
+                    style.opacity = object.style?.opacity ?? 1
+                    traced.style = style
+                    return traced
+                }
+                guard layers.allSatisfy(\.isValid) else { return }
                 workspace.objects[index].hidden = true
-                workspace.objects.insert(traced, at: index + 1)
-                nextSelection = traced.id
+                workspace.objects.insert(contentsOf: layers, at: index + 1)
+                if layers.count == 1 {
+                    nextSelection = layers[0].id
+                } else {
+                    guard let group = workspace.groupLayers(Set(layers.map(\.id))),
+                          let groupIndex = workspace.objects.firstIndex(where: { $0.id == group }) else { return }
+                    workspace.objects[groupIndex].layerName = "Image Trace"
+                    nextSelection = group
+                }
             case .replace(let replacement):
                 guard replacement.id == object.id, replacement.isValid else { return }
                 workspace.objects[index] = replacement
