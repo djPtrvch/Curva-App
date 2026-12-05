@@ -1,27 +1,15 @@
-# Curva — передача к Stage 11 · Image Intelligence
+# Curva — передача на Stage 12 · Import & Export
 
-## Приёмка Stage 10
+Рабочая ветка — `stage-12-import-export`. Пакет Curva.swiftpm и архив [CURVA_STAGE_11_BUILD_103.zip](CURVA_STAGE_11_BUILD_103.zip) соответствуют коммиту `102706135e019f80ca642098c0ee5f7b163dfbe3`. Владелец подтвердил запуск сборки 103 в Swift Playgrounds на iPad. Результат полного прогона Diagnostics для этой сборки отдельно не зафиксирован.
 
-**Stage 10 · Advanced Image Editing завершён. Принята сборка 93.** Владелец подтвердил ручную работу на iPad. Диагностика Swift Playgrounds на iPadOS 27.2.1 дала **55 PASS**, Compiler ≥ 6.2 · Swift language 5.x. Среди пройденных проверок Advanced image adjustments, Raster mask round-trip, Raster mask handles, Raster lasso round-trip, Magic Wand and magnetic edges, Raster selection clipboard и Raster selection undo and redo. [Отчёт с iPad](TEST_REPORT_STAGE_10_BUILD_93.txt) · [Архив Build 93](CURVA_STAGE_10_BUILD_93.zip)
+В базу входят локальный Remove Background, Erase / Restore, редактируемая маска и исходный растр. По решению владельца трассировка переносится в конец проекта. Для последующего возвращения сохранён [эксперимент Build 105](https://github.com/djPtrvch/Curva-App/tree/377a8d5c8881528b8a574386f91b4909889c18a6).
 
-В Build 93 Curves, Levels и HSL используют общий рендерер. Lasso по умолчанию рисует свободно и имеет два переключателя, Polygonal и Magnetic. Wand выделяет смежные области похожего цвета. Оба инструмента поддерживают редактирование выделения, копирование в слой, вырезание, вставку и удаление. Undo возвращает контур выделения. Художественные пресеты сняты по решению владельца. Схема v32 читает v1–v31.
+## Начало следующего этапа
 
-## Следующий этап
+1. Открыть эту ветку и прочитать AGENTS.md, ROADMAP.md, UI_GUIDELINES.md и SPECIFICATION.md. Номер и объём этапа заданы § 37.
+2. Начать с экспорта векторного артборда. Существующий вход — кнопка Export в ContentView и RasterExportSheet. RasterExport.swift пишет PNG и JPEG активного артборда через SceneRenderer. Первый контрольный документ — составной путь с отверстием и расположенный рядом растровый слой с маской. Проверить размеры артборда, геометрию, прозрачность, порядок слоёв и сохранение векторных путей при экспорте.
+3. Полный объём Stage 12 — SVG, PDF, PNG, JPEG и Clipboard. Проверять доступные форматы на одном документе. Задачи по Image Trace оставить до завершения остальных этапов.
 
-1. **Remove Background.** Проверьте локальную сегментацию Vision на iPad, затем примените результат одним нажатием как редактируемую альфа-маску. Сохраняйте исходный растр и учитывайте Crop, поворот, отражение и существующее покрытие маски.
-2. **Ручная доработка.** Добавьте уточнение видимой области и восстановление краёв. Используйте предпросмотр во время жеста и одну операцию Undo на завершённый жест.
-3. **Image Trace.** Переведите результат в редактируемые векторные контуры с сохранением отверстий. Проверьте повторное открытие и экспорт.
+## Что проверить на iPad
 
-Сверьте [AGENTS.md](AGENTS.md), [UI_GUIDELINES.md](UI_GUIDELINES.md), [ROADMAP.md](ROADMAP.md), разделы 16, 17 и 37 [SPECIFICATION.md](SPECIFICATION.md) и раздел 5 [GRAPHIC_APP_PLAN.md](GRAPHIC_APP_PLAN.md). Ведите Stage 11 в отдельном чате по правилам проекта.
-
-## Как продолжить или восстановить проект
-
-Рабочая ветка проекта на GitHub — `fix/stage-09-inspector` в репозитории `djPtrvch/Curva-App`. Клонируйте ветку и прочитайте `AGENTS.md`, `PROJECT_STATUS.md` и этот файл. Исходники находятся в `Curva.swiftpm`.
-
-```sh
-git clone --branch fix/stage-09-inspector https://github.com/djPtrvch/Curva-App.git
-```
-
-Коммит `953b29a3d12de5fd3a172b091f30e42a1f63a0eb` содержит исходники вручную проверенной сборки. Текущий архив передачи дополнен отчётом и документами приёмки. Сравнение исходников с этим коммитом подтверждает неизменность пакета.
-
-**Stage 09 · Raster Engine завершён, принята сборка 74** с 48 PASS. [Отчёт Build 74](TEST_REPORT_STAGE_09_BUILD_74.txt)
+Для возврата с Build 104/105 распаковать Build 103 в отдельную папку, открыть Curva.swiftpm и нажать Run. На растровом слое проверить Inspector → Remove Background и коррекцию через Erase / Restore. Для контроля базы экспортировать активный артборд с прозрачностью в PNG. Это исходная точка проверки Stage 12.

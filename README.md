@@ -1,4 +1,8 @@
-# Curva — Stage 11 · Build 103
+# Curva — Stage 12 · Import & Export
+
+## Переход на Stage 12 · База Build 103
+
+Рабочая ветка — `stage-12-import-export`. Исходники Curva.swiftpm соответствуют Stage 11 · Build 103. На iPad владелец подтвердил запуск. Remove Background, Erase и Restore входят в базу. Image Trace отложен до конца проекта. [Передача Stage 12](HANDOFF.md).
 
 ## Что проверить на iPad · Stage 11 · Build 103
 
