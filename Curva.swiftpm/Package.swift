@@ -18,7 +18,7 @@ let package = Package(
             targets: ["AppModule"],
             displayVersion: "1.0",
             bundleVersion: "1",
-            appIcon: .placeholder(icon: .twoPeople),
+            appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.orange),
             supportedDeviceFamilies: [
                 .pad,
@@ -36,7 +36,7 @@ let package = Package(
         .executableTarget(
             name: "AppModule",
             path: ".",
-            resources: [.copy("Resources")],
+            resources: [.copy("Resources"), .process("Assets.xcassets")],
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")
             ]

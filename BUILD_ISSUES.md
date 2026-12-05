@@ -1,5 +1,9 @@
 # Curva — журнал ошибок сборки
 
+## Build 101 → 102 · Подпись приложения
+
+При Run Swift Playgrounds сообщил NSOSStatusErrorDomain Code=-67072 (errSecCSUnimplemented), SecComponentPath указывает на Curva.app/__PlaceholderAppIcon76x76@2x~ipad.png. Версии системы и Playgrounds на снимке не видны. В Build 102 задан собственный AppIcon в каталоге ресурсов. Подтверждение подписи на устройстве ожидается; путь компонента сам по себе не устанавливает причину сбоя.
+
 ## Build 100 → 101 · Swift Playgrounds
 
 Run на iPad остановился с сообщением «Type 'Bundle' has no member 'module'» в BackgroundRemovalModel.swift. Версии среды на скриншоте не видны. Поиск модели переведён на Foundation Bundle.main и вложенные пакеты ресурсов. Проверить Run и первый вызов Remove Background на iPad.

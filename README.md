@@ -1,4 +1,8 @@
-# Curva — Stage 11 · Build 101
+# Curva — Stage 11 · Build 102
+
+## Что проверить на iPad · Stage 11 · Build 102
+
+Распакуйте CURVA_STAGE_11_BUILD_102.zip в новую папку и откройте Curva.swiftpm. Нажмите Run. Ожидается открытие Projects. Затем проверьте Remove Background на локальном фото.
 
 ## Что проверить на iPad · Stage 11 · Build 101
 
