@@ -36,6 +36,7 @@ let package = Package(
         .executableTarget(
             name: "AppModule",
             path: ".",
+            resources: [.copy("Resources")],
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")
             ]

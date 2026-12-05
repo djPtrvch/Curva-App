@@ -13,12 +13,17 @@ enum RasterWandRenderer {
         if let image = cache.object(forKey: key) { return image }
         guard region.isValid else { throw RasterError.adjustmentFailed }
         let count = region.width * region.height
-        var values = [UInt8](repeating: 0, count: count)
-        for index in values.indices {
-            let value = region.coverage(index)
-            values[index] = inverted ? 255 - value : value
+        let bytes: Data
+        if let alpha = region.alpha, !inverted {
+            bytes = alpha
+        } else {
+            var values = Data(count: count)
+            for index in values.indices {
+                let value = region.coverage(index)
+                values[index] = inverted ? 255 - value : value
+            }
+            bytes = values
         }
-        let bytes = Data(values)
         guard let provider = CGDataProvider(data: bytes as CFData),
               let image = CGImage(width: region.width, height: region.height,
                                  bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: region.width,

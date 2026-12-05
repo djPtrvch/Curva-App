@@ -4,7 +4,6 @@ import CoreGraphics
 enum RasterSelectionTool: String {
     case lasso = "Lasso"
     case wand = "Magic Wand"
-    case smart = "Smart Selection"
 }
 
 enum RasterSelectionMode: Equatable, Sendable {

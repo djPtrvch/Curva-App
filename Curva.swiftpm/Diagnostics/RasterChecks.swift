@@ -17,7 +17,7 @@ enum RasterChecks {
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
         let clipboard = await checkRasterSelectionClipboard(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSmartAlpha(), checkMaskBrush(), checkEdgeNoise()]
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSelectionAlpha(), checkLocalCorrection(), checkMaskBrush(), checkEdgeNoise()]
     }
 
     private static func checkEdgeNoise() -> ProbeResult {
@@ -34,7 +34,7 @@ enum RasterChecks {
         return ProbeResult("Silhouette edge noise", ok, "An isolated protrusion is attenuated; distant coverage is preserved.")
     }
 
-    private static func checkSmartAlpha() -> ProbeResult {
+    private static func checkSelectionAlpha() -> ProbeResult {
         let w = 1536
         let ramp = Data((0..<w).map { UInt8($0 % 256) })
         let region = RasterWandRegion(width: w, height: 1, bits: Data(), alpha: ramp)
@@ -45,16 +45,32 @@ enum RasterChecks {
         let mask = RasterSelectionRegion.wand(region).mask(inverted: false)
         let stored = try? JSONEncoder().encode(mask)
         let reopened = stored.flatMap { try? JSONDecoder().decode(RasterLayerMask.self, from: $0) }
-        let labels = Data([0, 1, 99, 2, 0, 99])
-        let target = labels.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int in
-            guard let base = bytes.baseAddress else { return -1 }
-            return ForegroundMask.instanceLabel(at: PathPoint(CGPoint(x: 0.1, y: 0.8)),
-                                                width: 2, height: 2, stride: 3, bytes: base)
-        }
-        let passed = target == 2 && mask.isValid && reopened == mask && added?.coverage(50) == 255
+        let passed = mask.isValid && reopened == mask && added?.coverage(50) == 255
             && removed?.coverage(50) == 0 && removed?.coverage(801) == ramp[801]
             && inverse?.coverage(50) == 205
-        return ProbeResult("Smart selection alpha", passed, "1536 px, 256 alpha levels, mixed selections and persistence.")
+        return ProbeResult("Selection alpha", passed, "1536 px, 256 alpha levels, mixed selections and persistence.")
+    }
+
+    static func checkLocalCorrection() -> ProbeResult {
+        let w = 80, h = 60
+        var rgba = [UInt8](repeating: 255, count: w*h*4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let value: UInt8 = (38...42).contains(x) && (15...45).contains(y) ? 80 : 200
+                for c in 0..<3 { rgba[4*(y*w+x)+c] = value }
+            }
+        }
+        let point = PathPoint(CGPoint(x: 0.5,y: 0.5))
+        let restore = MaskBrushStroke(mode: .restore, size: 20, points: [point])
+        let erase = MaskBrushStroke(mode: .erase, size: 20, points: [point])
+        do {
+            let empty = Data(count: w*h)
+            let restored = try LocalMaskCorrection.apply(mask: empty, rgba: rgba, width: w, height: h, stroke: restore)
+            guard let restored else { return ProbeResult("Local mask correction", false, "Restore missed the strip.") }
+            let erased = try LocalMaskCorrection.apply(mask: restored, rgba: rgba, width: w, height: h, stroke: erase)
+            let passed = restored[40*w+40] == 255 && restored[30*w+45] == 0 && erased == empty
+            return ProbeResult("Local mask correction", passed, "A point selects a narrow strip and preserves its adjacent background.")
+        } catch { return ProbeResult("Local mask correction", false, error.localizedDescription) }
     }
 
     private static func checkMaskBrush() -> ProbeResult {

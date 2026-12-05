@@ -61,7 +61,7 @@ struct DiagnosticsView: View {
     private var manualChecks: some View {
         Section("Manual Checks") {
             TouchProbe(tapCount: $tapCount).frame(height: 48)
-            PhotosPicker("Pick Photo for Vision", selection: $photo, matching: .images)
+            PhotosPicker("Test Background Removal", selection: $photo, matching: .images)
             if let photoResult { resultRow(photoResult) }
             Button("Import Local PNG") { importing = true }
             Button("Export Test PNG") { exporting = true }
@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 11 · Build 99",
+            "Curva · Stage 11 · Build 100",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"
@@ -90,7 +90,7 @@ struct DiagnosticsView: View {
         photoResult = nil
         do {
             guard let bytes = try await photo.loadTransferable(type: Data.self) else {
-                photoResult = ProbeResult("Vision foreground", false, "No image data was provided.")
+                photoResult = ProbeResult("Background removal", false, "No image data was provided.")
                 return
             }
             let result = await Task.detached(priority: .userInitiated) {
@@ -99,7 +99,7 @@ struct DiagnosticsView: View {
             if !Task.isCancelled { photoResult = result }
         } catch {
             if !Task.isCancelled {
-                photoResult = ProbeResult("Vision foreground", false, error.localizedDescription)
+                photoResult = ProbeResult("Background removal", false, error.localizedDescription)
             }
         }
     }

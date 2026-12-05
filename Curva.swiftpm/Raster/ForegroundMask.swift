@@ -1,122 +1,78 @@
 import CoreGraphics
-import CoreVideo
 import Foundation
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
-import Vision
 
 enum ForegroundMask {
     private static let context = CIContext()
+    private static let generated = NSCache<NSString, NSData>()
+
     static func generate(for image: CGImage, key: String? = nil) throws -> Data? {
-        guard let region = try selection(for: image, seed: nil, key: key) else { return nil }
-        let bitmap = try RasterWandRenderer.image(for: region, inverted: false)
-        guard let png = encode(bitmap) else { throw MaskError.encoding }
+        if let key, let cached = generated.object(forKey: key as NSString) { return cached as Data }
+        guard let coarse = try BackgroundRemovalModel.predict(image) else { return nil }
+        let bytes = try coverage(coarse, width: image.width, height: image.height)
+        let pixels = try sourcePixels(image)
+        let refined = pixels.withUnsafeBufferPointer {
+            EdgeMatting.refine(bytes, rgba: $0, width: image.width, height: image.height)
+        }
+        try Task.checkCancellation()
+        let png = try encode(refined, width: image.width, height: image.height)
+        if let key {
+            generated.totalCostLimit = 32 * 1024 * 1024
+            generated.setObject(png as NSData, forKey: key as NSString, cost: png.count)
+        }
         return png
     }
 
-    private static let observations: NSCache<NSString, VNInstanceMaskObservation> = {
-        let cache = NSCache<NSString, VNInstanceMaskObservation>()
-        cache.countLimit = 2
-        return cache
-    }()
-
-    static func selection(for image: CGImage, seed: PathPoint?, key: String?) throws -> RasterWandRegion? {
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        let observation: VNInstanceMaskObservation
-        if let key, let cached = observations.object(forKey: key as NSString) {
-            observation = cached
-        } else {
-            let request = VNGenerateForegroundInstanceMaskRequest()
-            try handler.perform([request])
-            guard let found = request.results?.first else { return nil }
-            observation = found
-            if let key { observations.setObject(found, forKey: key as NSString) }
-        }
+    static func correct(_ object: CanvasObject, stroke: MaskBrushStroke, url: URL) throws -> CanvasObject? {
+        guard let reference = object.raster, var mask = reference.layerMask, let png = mask.foregroundPNG else { return nil }
+        let image = try RasterIO.image(at: url, reference: reference, preview: false)
+        let w = image.width, h = image.height
+        let base = try bitmap(png, inset: mask.edgeInset ?? 0)
+        let saved = try RasterMaskBrush.render(base: base, strokes: mask.brushStrokes ?? [],
+                                               reference: reference, width: w, height: h)
+        let prior = try coverage(saved, width: w, height: h)
+        let pixels = try sourcePixels(image)
+        guard let corrected = try LocalMaskCorrection.apply(mask: prior, rgba: pixels, width: w, height: h,
+                                                           stroke: stroke, crop: reference.crop) else { return nil }
         try Task.checkCancellation()
-        var instances = observation.allInstances
-        if let seed {
-            let labels = observation.instanceMask
-            guard CVPixelBufferGetPixelFormatType(labels) == kCVPixelFormatType_OneComponent8,
-                  CVPixelBufferLockBaseAddress(labels, .readOnly) == kCVReturnSuccess else { throw MaskError.pixels }
-            defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
-            guard let raw = CVPixelBufferGetBaseAddress(labels) else { throw MaskError.pixels }
-            let w = CVPixelBufferGetWidth(labels), h = CVPixelBufferGetHeight(labels)
-            let label = instanceLabel(at: seed, width: w, height: h,
-                                      stride: CVPixelBufferGetBytesPerRow(labels),
-                                      bytes: UnsafeRawPointer(raw))
-            guard label > 0, instances.contains(label) else { return nil }
-            instances = IndexSet(integer: label)
+        mask.foregroundPNG = try encode(corrected, width: w, height: h)
+        mask.brushStrokes = nil
+        mask.edgeInset = nil
+        mask.locallyCorrected = true
+        var edited = object
+        edited.raster?.layerMask = mask
+        return edited
+    }
+
+    static func sourcePixels(_ image: CGImage) throws -> [UInt8] {
+        guard let decoded = RasterSelectionPixels(image: image, maximumDimension: max(image.width, image.height))
+        else { throw RasterError.invalidImage }
+        return decoded.bytes
+    }
+
+    static func coverage(_ image: CGImage, width: Int, height: Int) throws -> Data {
+        var data = Data(count: width * height)
+        try data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            guard let c = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+            else { throw RasterError.adjustmentFailed }
+            c.interpolationQuality = .high
+            c.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         }
-        guard !instances.isEmpty else { return nil }
-        let buffer = try observation.generateScaledMaskForImage(forInstances: instances, from: handler)
-        try Task.checkCancellation()
-        return try visionRegion(buffer, original: image)
+        return data
     }
 
-    static func instanceLabel(at seed: PathPoint, width: Int, height: Int, stride: Int,
-                              bytes: UnsafeRawPointer) -> Int {
-        let x = min(width - 1, max(0, Int(seed.x * Double(width))))
-        let y = min(height - 1, max(0, Int(seed.y * Double(height))))
-        return Int(bytes.assumingMemoryBound(to: UInt8.self)[y * stride + x])
-    }
-
-    private enum MaskError: LocalizedError {
-        case pixels, encoding
-
-        var errorDescription: String? {
-            switch self {
-            case .pixels: return "Could not read the foreground mask from Vision."
-            case .encoding: return "Could not save the foreground mask as PNG."
-            }
-        }
-    }
-
-    private static func encode(_ bitmap: CGImage) -> Data? {
+    static func encode(_ coverage: Data, width: Int, height: Int) throws -> Data {
+        let region = RasterWandRegion(width: width, height: height, bits: Data(), alpha: coverage)
+        let bitmap = try RasterWandRenderer.image(for: region, inverted: false)
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-        else { return nil }
+        else { throw RasterError.encodingFailed }
         CGImageDestinationAddImage(destination, bitmap, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
+        guard CGImageDestinationFinalize(destination) else { throw RasterError.encodingFailed }
         return data as Data
-    }
-
-    private static func visionRegion(_ buffer: CVPixelBuffer, original: CGImage) throws -> RasterWandRegion {
-        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { throw MaskError.pixels }
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw MaskError.pixels }
-        let width = CVPixelBufferGetWidth(buffer)
-        let height = CVPixelBufferGetHeight(buffer)
-        let stride = CVPixelBufferGetBytesPerRow(buffer)
-        let format = CVPixelBufferGetPixelFormatType(buffer)
-        var bytes = Data()
-        bytes.reserveCapacity(width * height)
-        for y in 0..<height {
-            let row = base.advanced(by: y * stride)
-            switch format {
-            case kCVPixelFormatType_OneComponent8:
-                bytes.append(row.assumingMemoryBound(to: UInt8.self), count: width)
-            case kCVPixelFormatType_OneComponent32Float:
-                let samples = row.assumingMemoryBound(to: Float.self)
-                for x in 0..<width {
-                    let alpha = samples[x].isFinite ? min(1, max(0, samples[x])) : 0
-                    bytes.append(UInt8((alpha * 255).rounded()))
-                }
-            default: throw MaskError.pixels
-            }
-        }
-        if original.width == width, original.height == height,
-           let space = CGColorSpace(name: CGColorSpace.sRGB),
-           let guide = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                 bytesPerRow: width * 4, space: space,
-                                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
-           let pixels = guide.data {
-            guide.draw(original, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
-            let rgba = UnsafeBufferPointer(start: pixels.assumingMemoryBound(to: UInt8.self), count: width * height * 4)
-            bytes = withExtendedLifetime(guide) { EdgeMatting.refine(bytes, rgba: rgba, width: width, height: height) }
-        }
-        try Task.checkCancellation()
-        return RasterWandRegion(width: width, height: height, bits: Data(), alpha: bytes)
     }
 
     private static let cache = NSCache<NSData, NSCache<NSNumber, CGImage>>()

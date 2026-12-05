@@ -4,7 +4,6 @@ import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
-import Vision
 
 struct ProbeResult: Identifiable, Sendable {
     var id: String { name }
@@ -229,18 +228,18 @@ enum StageZeroChecks {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 1024
             ] as CFDictionary)
-        else { return ProbeResult("Vision foreground", false, "Could not read the selected image.") }
+        else { return ProbeResult("Background removal", false, "Could not read the selected image.") }
 
         do {
             guard let png = try ForegroundMask.generate(for: thumbnail) else {
-                return ProbeResult("Vision foreground", false, "No foreground instance found. Try a clear subject.")
+                return ProbeResult("Background removal", false, "No foreground instance found. Try a clear subject.")
             }
             let bitmap = try ForegroundMask.bitmap(png, inset: 0)
             let correctSize = bitmap.width == thumbnail.width && bitmap.height == thumbnail.height
-            return ProbeResult("Vision foreground", correctSize,
+            return ProbeResult("Background removal", correctSize,
                                "Decoded foreground PNG: \(bitmap.width) × \(bitmap.height) px.")
         } catch {
-            return ProbeResult("Vision foreground", false, error.localizedDescription)
+            return ProbeResult("Background removal", false, error.localizedDescription)
         }
     }
 }

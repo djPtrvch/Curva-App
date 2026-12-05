@@ -23,6 +23,7 @@ struct RasterLayerMask: Codable, Equatable, Sendable {
     var radialAspect: Double?
     var lasso: RasterLasso?
     var edgeInset: Int?
+    var locallyCorrected: Bool?
     var brushStrokes: [MaskBrushStroke]?
     var foregroundPNG: Data?
     var wand: RasterWandRegion?

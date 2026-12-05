@@ -204,7 +204,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
         VStack(spacing: 0) {
             backButton.frame(maxWidth: .infinity, minHeight: 50)
             GeometryReader { area in
-                let count = pathMode == .brush ? 15 : 14
+                let count = pathMode == .brush ? 14 : 13
                 // Three dividers, four points of inset at each end.
                 let available = max(1, area.size.height - 11)
                 let gap = max(0, min(4, (available - CGFloat(count) * 44) / CGFloat(count + 2)))
@@ -293,7 +293,6 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
             }
             rasterToolButton(.lasso, caption: "Lasso", symbol: "lasso")
             rasterToolButton(.wand, caption: "Wand", symbol: "wand.and.stars")
-            rasterToolButton(.smart, caption: "Smart", symbol: "viewfinder")
             Divider().frame(height: 1).padding(.horizontal, 9)
             toolButton("Pen", caption: "Pen", active: pathMode == .pen, icon: {
                 PenNibIcon()
@@ -1037,7 +1036,7 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                         edit(.replace(updated))
                     }
                     .id(selected.id)
-                    .disabled(busy || editingLocked || !canEditSelectedRaster)
+                    .disabled(busy || editingLocked || !canEditSelectedRaster || raster.layerMask?.locallyCorrected == true || raster.layerMask?.brushStrokes?.isEmpty == false)
                     if raster.layerMask?.shape == .foreground, raster.layerMask?.bypassed == false {
                         InspectorButtonRow {
                             maskBrushButton(.erase)

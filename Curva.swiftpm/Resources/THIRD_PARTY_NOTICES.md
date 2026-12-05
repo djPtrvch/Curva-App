@@ -1,0 +1,17 @@
+# Curva · Stage 11 · Build 100
+
+## BiRefNet Lite
+
+Distributed artifact: fp16compute-fp32io/r1, 95,375,730 bytes, Core ML ML Program. The app copies the complete package locally. It changes the outer folder name to BiRefNetLite.mlpackage. The graph and weights are unmodified. No Python, ONNX Runtime, external model downloader or hosted inference is included.
+
+- Architecture and upstream implementation: BiRefNet by Peng Zheng et al. MIT, copyright 2024 ZhengPeng. [Upstream](https://github.com/ZhengPeng7/BiRefNet)
+- Trained parameters: official ZhengPeng7/BiRefNet_lite checkpoint at 7838f1c3472f827cd8ce13ab5ccc2ce48077360f. Source model.safetensors SHA-256 4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815. The author's model card marks the model MIT. The later MIT-tagged model repository revision aa62cd87eafb9cc43056d08ef3615a14628b831d publishes exactly the same weight SHA-256. [Official weights and card](https://huggingface.co/ZhengPeng7/BiRefNet_lite/tree/aa62cd87eafb9cc43056d08ef3615a14628b831d)
+- Core ML conversion: miracle2k contributors, MIT. Adapted from imperatormk/coreml-birefnet, MIT. Source commit 21bfc6879308f3b1efe5e356c4fa750a06ad1b7d. Distribution metaclass/birefnet-lite-coreml commit 519543b900332b0fd834ab7a40a17099b2d2e7cb. Archive SHA-256 46e7f3306069d1385761c0db86d65913dc3f980bf5348eb0c3db429e3f8414b7. Converted weight.bin SHA-256 db2e2a429f5b0f20d2d65f95bfd9517648a977aa73da71e4eaf0a95175312565. [Conversion manifest](https://huggingface.co/metaclass/birefnet-lite-coreml/blob/519543b900332b0fd834ab7a40a17099b2d2e7cb/fp16compute-fp32io/r1/manifest.json)
+
+The MIT grants permit commercial use, modification, format conversion and redistribution, including sale, with retention of the copyright and permission notices. All three original license texts and NOTICE accompany the model inside the app resources. MIT has no source disclosure or platform restriction. It provides no warranty or express patent clearance. The reviewed materials do not establish patent freedom to operate or an independent chain of title for every training image. Training datasets are not included. No determination of App Store approval has been made.
+
+## Selection and evaluation
+
+The general-purpose Lite checkpoint was selected for its pinned provenance, documented Apple conversion, local memory considerations and results on the supplied portrait. Full BiRefNet has a larger footprint. BEN2 publishes a base model and describes a separate enhanced model; its hosted results cannot be attributed to its downloadable weights. IS-Net's original DIS release describes its weights for academic comparison. ORMBG documents its human-focused training. No weights from these alternatives were included. MobileSAM and EfficientSAM add a second encoder and prompt decoder; for localized corrections Curva instead uses its own seeded, boundary-constrained region growth. [BEN2](https://huggingface.co/PramaLLC/BEN2) · [DIS](https://github.com/xuebinqin/DIS) · [ORMBG](https://huggingface.co/schirrmacher/ormbg) · [MobileSAM](https://github.com/ChaoningZhang/MobileSAM) · [EfficientSAM](https://github.com/yformer/EfficientSAM)
+
+Linux-only comparison: swiftail/BiRefNet_lite-onnx-coreml revision 6383c88a46b9a2abdd20f6e191ea1fc1eaf1224b, model.onnx SHA-256 21f4b2a4cf38f2336606fd3080a58f53fc1a863d7be15d171631c9cf3d036000. This is a separate FP32 export of the source model, not the packaged Core ML binary. [Evaluation export](https://huggingface.co/swiftail/BiRefNet_lite-onnx-coreml)
