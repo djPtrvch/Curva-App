@@ -2,7 +2,7 @@
 
 ## Переход на Stage 12 · База Build 103
 
-Рабочая ветка — `stage-12-import-export`. Исходники Curva.swiftpm соответствуют Stage 11 · Build 103. На iPad владелец подтвердил запуск. Remove Background, Erase и Restore входят в базу. Image Trace отложен до конца проекта. [Передача Stage 12](HANDOFF.md).
+Рабочая ветка — `stage-12-import-export`. Исходники Curva.swiftpm соответствуют Stage 11 · Build 103. На iPad владелец подтвердил запуск. Remove Background, Erase и Restore входят в базу. [Передача Stage 12](HANDOFF.md).
 
 ## Stage 11 · Build 103
 
@@ -78,7 +78,7 @@
 
 ## Порядок работ
 
-1. **Этап 11 · Image Intelligence.** Начать с Remove Background и сохранения редактируемой маски, затем добавить ручную доработку и Image Trace. [Handoff](HANDOFF.md)
+1. **Этап 12 · Import & Export.** В следующем чате начать с векторного экспорта артборда на основе Build 103. [Handoff](HANDOFF.md)
 
 ## Сведения о сборках
 
