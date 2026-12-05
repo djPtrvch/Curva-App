@@ -1,4 +1,8 @@
-# Curva — Stage 11 · Build 100
+# Curva — Stage 11 · Build 101
+
+## Что проверить на iPad · Stage 11 · Build 101
+
+Распакуйте CURVA_STAGE_11_BUILD_101.zip в новую папку. Выполните Run и проверьте Inspector → Remove Background на локальном фото в авиарежиме. Первая обработка включает подготовку модели Core ML.
 
 ## Что проверить на iPad
 
