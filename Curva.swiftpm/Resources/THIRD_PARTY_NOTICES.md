@@ -2,7 +2,7 @@
 
 ## BiRefNet Lite
 
-Distributed artifact: fp16compute-fp32io/r1, 95,375,730 bytes, Core ML ML Program. The app copies the complete package locally. It changes the outer folder name to BiRefNetLite.mlpackage. The graph and weights are unmodified. No Python, ONNX Runtime, external model downloader or hosted inference is included.
+Distributed artifact: fp16compute-fp32io/r1, 95,375,730 bytes, Core ML ML Program. Build 103 distributes three flat model resources and reconstructs the package locally before compilation. The graph and weights are unmodified. No Python, ONNX Runtime, external model downloader or hosted inference is included.
 
 - Architecture and upstream implementation: BiRefNet by Peng Zheng et al. MIT, copyright 2024 ZhengPeng. [Upstream](https://github.com/ZhengPeng7/BiRefNet)
 - Trained parameters: official ZhengPeng7/BiRefNet_lite checkpoint at 7838f1c3472f827cd8ce13ab5ccc2ce48077360f. Source model.safetensors SHA-256 4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815. The author's model card marks the model MIT. The later MIT-tagged model repository revision aa62cd87eafb9cc43056d08ef3615a14628b831d publishes exactly the same weight SHA-256. [Official weights and card](https://huggingface.co/ZhengPeng7/BiRefNet_lite/tree/aa62cd87eafb9cc43056d08ef3615a14628b831d)

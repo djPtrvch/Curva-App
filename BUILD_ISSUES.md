@@ -1,5 +1,9 @@
 # Curva — журнал ошибок сборки
 
+## Build 102 → 103 · Подпись приложения
+
+Повторный Run завершился NSOSStatusErrorDomain Code=-67072, SecComponentPath указывает на Curva.app/AppIcon76x76@2x~ipad.png. Смена значка в Build 102 не устранила ошибку. Build 103 исключает копирование вложенного .mlpackage в подписываемое приложение. Причинная связь требует проверки на устройстве.
+
 ## Build 101 → 102 · Подпись приложения
 
 При Run Swift Playgrounds сообщил NSOSStatusErrorDomain Code=-67072 (errSecCSUnimplemented), SecComponentPath указывает на Curva.app/__PlaceholderAppIcon76x76@2x~ipad.png. Версии системы и Playgrounds на снимке не видны. В Build 102 задан собственный AppIcon в каталоге ресурсов. Подтверждение подписи на устройстве ожидается; путь компонента сам по себе не устанавливает причину сбоя.

@@ -13,28 +13,24 @@ enum BackgroundRemovalModel {
         try Task.checkCancellation()
         let model: MLModel
         if let loaded { model = loaded } else {
-            let url = try BundledModel.locate(in: Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+            let root = Bundle.main.resourceURL ?? Bundle.main.bundleURL
             let config = MLModelConfiguration()
             // The converter validated CPU_ONLY for this particular deformable-convolution graph.
             config.computeUnits = .cpuOnly
-            if url.pathExtension == "mlmodelc" {
-                model = try MLModel(contentsOf: url, configuration: config)
-            } else {
-                let fm = FileManager.default
-                let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                let compiled = caches.appendingPathComponent("Curva-BiRefNetLite-fp16-r1.mlmodelc", isDirectory: true)
-                if !fm.fileExists(atPath: compiled.path) {
-                    let fresh = try MLModel.compileModel(at: url)
-                    try fm.moveItem(at: fresh, to: compiled)
-                }
-                do { model = try MLModel(contentsOf: compiled, configuration: config) }
-                catch {
-                    // Core ML caches can outlive an OS upgrade.
-                    try fm.removeItem(at: compiled)
-                    let fresh = try MLModel.compileModel(at: url)
-                    try fm.moveItem(at: fresh, to: compiled)
-                    model = try MLModel(contentsOf: compiled, configuration: config)
-                }
+            let fm = FileManager.default
+            let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let compiled = caches.appendingPathComponent("Curva-BiRefNetLite-fp16-r1.mlmodelc", isDirectory: true)
+            if !fm.fileExists(atPath: compiled.path) {
+                let fresh = try BundledModel.withPackage(in: root) { try MLModel.compileModel(at: $0) }
+                try fm.moveItem(at: fresh, to: compiled)
+            }
+            do { model = try MLModel(contentsOf: compiled, configuration: config) }
+            catch {
+                // Core ML caches can outlive an OS upgrade.
+                try fm.removeItem(at: compiled)
+                let fresh = try BundledModel.withPackage(in: root) { try MLModel.compileModel(at: $0) }
+                try fm.moveItem(at: fresh, to: compiled)
+                model = try MLModel(contentsOf: compiled, configuration: config)
             }
             loaded = model
         }
