@@ -17,7 +17,27 @@ enum RasterChecks {
         let lasso = await checkRasterLasso(in: root)
         let wand = await checkRasterWand(in: root)
         let clipboard = await checkRasterSelectionClipboard(in: root)
-        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSelectionAlpha(), checkLocalCorrection(), checkMaskBrush(), checkEdgeNoise()]
+        return [orientation, roundTrip, adjustments, crop, advanced, mask, maskHandles, lasso, wand, clipboard, checkSelectionAlpha(), checkLocalCorrection(), checkMaskBrush(), checkEdgeNoise(), checkImageTrace()]
+    }
+
+    private static func checkImageTrace() -> ProbeResult {
+        let size = 14
+        var rgba = [UInt8](repeating: 255, count: size * size * 4)
+        for y in 1..<9 {
+            for x in 2..<12 where !(4..<8).contains(x) || !(3..<6).contains(y) {
+                for channel in 0..<3 { rgba[(y * size + x) * 4 + channel] = 0 }
+            }
+        }
+        do {
+            let path = try ImageTrace.silhouette(rgba, width: size, height: size)
+            let saved = try JSONEncoder().encode(path)
+            let reopened = try JSONDecoder().decode(VectorPath.self, from: saved)
+            let geometry = reopened.path(in: CGRect(x: 0, y: 0, width: size, height: size))
+            let ok = reopened == path && path.contours.count == 2 && path.nodeCount == 8
+                && geometry.contains(CGPoint(x: 3, y: 2)) && !geometry.contains(CGPoint(x: 5, y: 4))
+                && !geometry.contains(CGPoint(x: 3, y: 11))
+            return ProbeResult("Image Trace", ok, "Editable ring and hole survive a document path round-trip.")
+        } catch { return ProbeResult("Image Trace", false, error.localizedDescription) }
     }
 
     private static func checkEdgeNoise() -> ProbeResult {

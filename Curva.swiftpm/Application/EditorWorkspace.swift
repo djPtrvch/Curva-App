@@ -4,6 +4,7 @@ import SwiftUI
 enum CanvasEdit {
     case add(ShapeKind)
     case addTextFromShape(UUID)
+    case trace(source: CanvasObject, path: VectorPath)
     case replace(CanvasObject)
     case rasterSelection(RasterSelectionOperation, RasterSelectionSnapshot)
     case pasteRasterSelection
@@ -1048,6 +1049,11 @@ struct EditorWorkspace<BackButton: View, Header: View>: View {
                                                  defaultValue: 48, step: 1) { _ in }
                         }
                     }
+                    ImageTraceButton(object: selected, reference: raster, originalURL: originalURL) { path in
+                        edit(.trace(source: selected, path: path))
+                    }
+                    .id(selected.id)
+                    .disabled(busy || !canEditSelectedRaster)
                 }
                 ImageAdjustmentsInspector(
                     object: selected,

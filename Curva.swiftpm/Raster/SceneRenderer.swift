@@ -374,7 +374,7 @@ enum SceneRenderer {
         target.restoreGState()
     }
 
-    private static func drawImage(_ image: CGImage, object: CanvasObject, reference: RasterReference,
+    static func drawImage(_ image: CGImage, object: CanvasObject, reference: RasterReference,
                                   in context: CGContext) throws {
         let frame = object.localFrame
         let source = reference.sourceFrame(in: frame)

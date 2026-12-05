@@ -73,7 +73,7 @@ struct DiagnosticsView: View {
 
     private var report: String {
         var lines: [String] = [
-            "Curva · Stage 11 · Build 103",
+            "Curva · Stage 11 · Build 104",
             "iPadOS \(UIDevice.current.systemVersion)",
             StageZeroChecks.swiftInfo,
             "UIKit taps: \(tapCount)"

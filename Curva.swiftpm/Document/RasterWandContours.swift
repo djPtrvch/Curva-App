@@ -18,6 +18,16 @@ extension RasterWandRegion {
             }
             return Self(width: w, height: h, bits: Data(), alpha: preview).closedContours()
         }
+        forEachPixelContour { points, perimeter in
+            let target = perimeter > 8 ? moving : small
+            target.move(to: points[0])
+            for point in points.dropFirst() { target.addLine(to: point) }
+            target.closeSubpath()
+        }
+        return (moving, small)
+    }
+
+    func forEachPixelContour(_ visit: ([CGPoint], Int) throws -> Void) rethrows {
         let stride = width + 1
         let steps = [1, stride, -1, -stride]
         var edges = [UInt8](repeating: 0, count: stride * (height + 1))
@@ -59,12 +69,8 @@ extension RasterWandRegion {
                 } while true
 
                 guard vertex == start, path.count >= 3 else { continue }
-                let target = perimeter > 8 ? moving : small
-                target.move(to: position(start))
-                for corner in path.dropFirst() { target.addLine(to: position(corner)) }
-                target.closeSubpath()
+                try visit(path.map(position), perimeter)
             }
         }
-        return (moving, small)
     }
 }

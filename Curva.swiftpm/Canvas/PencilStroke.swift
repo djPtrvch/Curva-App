@@ -33,10 +33,10 @@ struct PencilStroke {
     func object(at scale: CGFloat, stroke: ShapeStroke? = nil) -> CanvasObject? {
         guard points.count >= 2, scale.isFinite, scale > 0 else { return nil }
         var tolerance: CGFloat = 1.5 / scale
-        var anchors = simplified(tolerance: tolerance)
+        var anchors = Self.simplified(points, tolerance: tolerance)
         while anchors.count > VectorPath.maximumNodes {
             tolerance *= 2
-            anchors = simplified(tolerance: tolerance)
+            anchors = Self.simplified(points, tolerance: tolerance)
         }
         let nodes = anchors.indices.map { index in
             let anchor = anchors[index]
@@ -50,7 +50,7 @@ struct PencilStroke {
         return object.isValid ? object : nil
     }
 
-    private func simplified(tolerance: CGFloat) -> [CGPoint] {
+    static func simplified(_ points: [CGPoint], tolerance: CGFloat) -> [CGPoint] {
         let last = points.count - 1
         var keep: Set<Int> = [0, last]
         var ranges = [0...last]

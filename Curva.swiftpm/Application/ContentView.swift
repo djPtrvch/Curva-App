@@ -805,6 +805,23 @@ struct ContentView: View {
                     pathMode = .select
                 })
                 return
+            case .trace(let source, let path):
+                guard source == object, !object.hidden, path.isValid,
+                      hierarchy.rows().first(where: { $0.id == object.id })?.hidden == false else { return }
+                var traced = CanvasObject(kind: .path, x: object.x, y: object.y, width: object.width, height: object.height)
+                traced.vectorPath = path
+                traced.parentID = object.parentID
+                traced.rotation = object.rotation
+                traced.flippedHorizontally = object.flippedHorizontally
+                traced.flippedVertically = object.flippedVertically
+                traced.layerName = "Image Trace"
+                var style = LayerStyle()
+                style.customFill = RGBA(red: 0, green: 0, blue: 0, alpha: 1)
+                style.opacity = object.style?.opacity ?? 1
+                traced.style = style
+                workspace.objects[index].hidden = true
+                workspace.objects.insert(traced, at: index + 1)
+                nextSelection = traced.id
             case .replace(let replacement):
                 guard replacement.id == object.id, replacement.isValid else { return }
                 workspace.objects[index] = replacement

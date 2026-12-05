@@ -1,4 +1,8 @@
-# Curva — Stage 11 · Build 103
+# Curva — Stage 11 · Build 104
+
+## Что проверить на iPad · Stage 11 · Build 104
+
+Откройте CURVA_STAGE_11_BUILD_104.zip в Swift Playgrounds. Выберите растровый слой с чёрной буквой «О» на белом фоне или силуэт на прозрачном PNG. Нажмите Inspector → Image Trace. Ожидается выбранная чёрная фигура с редактируемыми узлами и отверстием. Исходный слой остаётся скрытым в Layers. Проверьте Nodes, Undo и Redo, затем повторное открытие и экспорт прозрачного PNG. Повторите после Crop, отражения и поворота, а также после Remove Background. В Diagnostics запустите Run Checks и проверьте Image Trace.
 
 ## Что проверить на iPad · Stage 11 · Build 103
 
